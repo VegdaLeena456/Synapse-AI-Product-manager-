@@ -1,0 +1,1 @@
+Retrieval-Augmented Generation (RAG) augments large language models with external knowledge retrieved from vector embeddings. Self-attention layers compute weighted relationships between input tokens across long sequences.

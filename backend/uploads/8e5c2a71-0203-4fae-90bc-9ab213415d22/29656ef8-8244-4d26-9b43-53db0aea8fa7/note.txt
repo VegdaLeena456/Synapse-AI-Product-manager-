@@ -1,0 +1,36 @@
+3. Credibility, content & technical considerations
+The website includes testimonial-style quotes, star ratings, sample projects, founder profiles, service claims, and
+office information. These elements can support trust, but a public content review cannot independently verify the
+clients, project results, office details, or claims. Treat them as website-presented information until independently
+confirmed.
+Trust-building improvements
+• Publish detailed case studies: Explain the client challenge, constraints, approach, technology choices,
+deliverables, and measured outcome. Use client permission and evidence for any metrics.
+• Make project cards informative: Add a project summary, role, platform, core features, and a link to a dedicated
+detail page.
+• Make testimonials verifiable: Where permission exists, include a company link, full role, project context, and
+approval for attribution. Avoid implying endorsement without authorization.
+• Explain security practices: For software and AI projects, outline secure development, data handling, access
+controls, testing, and maintenance in accurate, supportable terms.
+• Clarify delivery and support: Define what “on-time delivery,” “scalable,” and “secure” mean in practice, and what
+is included in post-launch support.
+SEO and content recommendations
+• Create separate, substantive landing pages for major services instead of relying on a single long homepage.
+• Use search-intent language in page titles, headings, meta descriptions, and helpful body copy (for example, custom
+CRM development or AI workflow automation).
+• Add FAQs that answer real buyer questions about process, cost drivers, timelines, ownership, maintenance, and
+integrations.
+• Use descriptive alt text for meaningful images and ensure project images have contextual captions.
+• Add internal links between relevant service pages, case studies, insights, and contact forms.
+Technical checks to run separately
+Area What to verify
+Mobile & accessibility Responsive layouts, keyboard navigation, visible focus states, colour contrast, labels, alt text, and
+readable font sizes.
+Performance Core Web Vitals, image sizing and formats, lazy loading, font loading, caching, and third-party
+scripts.
+Forms Server-side validation, spam protection, privacy notice, clear errors, success confirmation, and
+actual delivery to the intended inbox/CRM.
+Security & privacy HTTPS, security headers, dependency hygiene, data minimization, retention practices, and correct
+legal disclosures.
+Analytics Track CTA clicks, form starts/submissions, service-page engagement, and qualified enquiries while
+respecting consent requirements.

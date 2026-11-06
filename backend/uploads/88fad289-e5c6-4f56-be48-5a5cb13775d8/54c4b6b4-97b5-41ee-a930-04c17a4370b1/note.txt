@@ -1,0 +1,24 @@
+Services:
+Service 1: Website Development
+
+Service 2: CRM Development
+
+Service 3: UI/UX Design
+
+Service 4: Web App Development
+
+Service 5: AI & Automation (extracted as "Automate repetitive processes..." but header missing, wait, let's look closer: "Web App Development... digital experiences. Automate repetitive processes..." -> The title "AI & Automation" seems to have been missed by OCR here, or merged).
+
+Service 6: Digital & Social Media Marketing
+
+Service 7: Mobile App Development
+
+Service 8: Game Development
+
+Service 9: Digital Branding
+
+Service 10: Technology Modernization
+
+Service 11: Game Art & Assets Design
+
+Service 12: IT Consulting & Strategy

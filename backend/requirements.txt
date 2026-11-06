@@ -1,0 +1,58 @@
+# ── Web Framework ──────────────────────────────────────────────────────────────
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-multipart==0.0.17
+
+# ── Database ───────────────────────────────────────────────────────────────────
+sqlalchemy==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+pgvector==0.3.6
+
+# ── Auth (Clerk JWT verification) ──────────────────────────────────────────────
+python-jose[cryptography]==3.3.0
+httpx==0.28.0
+
+# ── Object Storage (MinIO) ─────────────────────────────────────────────────────
+minio==7.2.11
+
+# ── Task Queue ─────────────────────────────────────────────────────────────────
+celery==5.4.0
+redis==5.2.1
+
+# ── Document Processing ────────────────────────────────────────────────────────
+pdfplumber==0.11.4
+python-docx==1.1.2
+beautifulsoup4==4.12.3
+requests==2.32.3
+youtube-transcript-api==0.6.3
+
+# Universal file partitioning — PDF, DOCX, PPTX, XLSX, HTML, CSV, RTF, EPUB,
+# EML/MSG, ODT, Markdown, TXT … (one parser for every file format)
+# NOTE: OCR for images needs the Tesseract binary installed separately
+#       (Windows: winget install UB-Mannheim.TesseractOCR)
+unstructured[pdf,docx,pptx,xlsx,md,rtf,epub,odt,csv]>=0.16,<1.0
+pytesseract==0.3.13
+Pillow>=10.0
+
+# ── AI / Embeddings ────────────────────────────────────────────────────────────
+google-generativeai==0.8.3
+openai==1.57.0          # DeepSeek uses OpenAI-compatible API
+mcp>=1.0.0,<2.0.0
+
+# Optional but recommended: local cross-encoder reranker. Without it the
+# retrieval service falls back to a built-in heuristic reranker.
+# flashrank==0.2.10
+
+# ── Utilities ──────────────────────────────────────────────────────────────────
+pydantic==2.10.3
+pydantic-settings==2.6.1
+python-dotenv==1.0.1
+tenacity==9.0.0
+structlog==24.4.0
+rich==13.9.4
+
+# ── Dev / Testing ──────────────────────────────────────────────────────────────
+pytest==8.3.4
+pytest-asyncio==0.24.0
+httpx==0.28.0
