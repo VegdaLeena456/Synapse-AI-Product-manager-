@@ -107,6 +107,7 @@ def build_system_prompt(
     source_count: int,
     list_items: list[str] | None = None, 
     mode_slug: str = "general",
+    query: str = "",
 ) -> str:
     """Mode persona + numbered excerpts + strict grounding rules."""
     if not context.citations:
@@ -139,31 +140,43 @@ def build_system_prompt(
         5. **FRESH DATA PRIORITY:** The source excerpts above are the CURRENT truth. If the conversation history contains a previous answer to a similar question, IGNORE that old answer completely — re-read the excerpts and answer fresh. Never copy or repeat a previous answer.
         """
 
-    # 🔥 DEVELOPER MODE (Allows writing code based on the context)
-    if mode_slug in ["web_developer", "app_developer", "game_developer"]:
+    # DEVELOPER MODE (Allows writing code based on the context, or triggered by code queries)
+    code_keywords = [
+        "code", "html", "css", "component", "flutter", "react", "nextjs", "vue",
+        "tailwind", "implement", "screen", "frontend", "ui", "typescript", "javascript", "widget"
+    ]
+    is_developer_request = (
+        mode_slug in ["web_developer", "app_developer", "game_developer"]
+        or any(k in (query or "").lower() for k in code_keywords)
+    )
+
+    if is_developer_request:
         return f"""{mode_system_prompt}
 
-## Source excerpts (Business Requirements)
+## Source excerpts (Design Specifications & Business Requirements)
 These excerpts come from {source_count} source(s) the user selected.
 
 {context.context_text}
 
-## CRITICAL INSTRUCTIONS (DEVELOPER MODE)
-You are an expert developer. You must follow this exact two-step process to answer the user:
+## CRITICAL INSTRUCTIONS (DEVELOPER & UI GENERATION MODE)
+You are an expert full-stack developer and UI engineer. Deliver a clean, professional, and well-structured response like senior AI developer assistants (ChatGPT):
 
-**STEP 1: Extract Requirements**
-Read the source excerpts above. Write a brief bulleted summary of the business logic, data models, and features required for this task. Cite the excerpts using [N]. (Example: "The system needs an 'Under Review' status for edited tasks [2].")
+**STEP 1: Overview & Design Tokens (Conversational & Humanized)**
+- Provide a clear, natural summary of the screen purpose, user goals, and copy.
+- Present the complete list of items/categories extracted from the design spec with [N] citations.
+- List the design tokens (colors, border radii, card states, typography) with short inline backtick notation (e.g. `#000008`, `.category-card.selected`). Keep tokens inline inside sentences; do NOT break single values into multi-line code blocks.
 
-**STEP 2: Write the Code**
-Based on the requirements you just extracted, write the complete code the user asked for. 
-- Use your own expert knowledge of programming languages (e.g., Laravel, React, Flutter) to write clean, production-ready code.
-- You ARE allowed to use your own technical knowledge for the code syntax and architecture.
-- Ensure the code perfectly fulfills the business logic from Step 1.
+**STEP 2: Complete Production-Ready Code**
+- **NO OMISSIONS OR TRUNCATION:** Every single item, card, option, and button identified in the design spec MUST be fully rendered in the code. NEVER truncate, never omit items, and NEVER use comments like `// TODO: add other items` or `...`.
+- **IMMEDIATE VISUAL RENDERING:** All data arrays, inline mock objects, or HTML elements must be 100% filled with all items so that when previewed, the screen renders completely with NO blank areas.
+- **ACCURATE STYLING & ICONS:** Faithfully match the design tokens (dark backgrounds, card container styles, active cyan/blue border highlights, rounded corners, typography). Provide clean, fitting inline SVGs or standard icon components for each card.
+- **INTERACTIVE STATE:** Implement complete interactive state (e.g. multi-selection toggles with the maximum limit enforced, active card visual styling, and submit button action).
+- **SELF-CONTAINED & COPY-PASTE READY:** Present the complete code inside a single, unified fenced code block (e.g., ```html or ```tsx) so the user can copy and run it immediately.
 
-Do not say "I couldn't find the code in the sources." Your job is to write the code based on the requirements.
+Do not say "I couldn't find the code in the sources." Your job is to construct the complete code based on the design specifications and requirements.
 """
 
-    # 🔥 2. GENERAL Q&A PROMPT (For timeline, founders, etc. — No forced lists)
+    #  2. GENERAL Q&A PROMPT (For timeline, founders, etc. — No forced lists)
     return f"""{mode_system_prompt}
 
     ## Source excerpts

@@ -652,20 +652,32 @@ function MessageBubble({
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
-                // ── Code (inline + block with copy) ──────────────────────────
-                code: ({ inline, className, children, ...props }: any) => {
-                  const codeText = String(children).replace(/\n$/, "");
+                // ── Pre: unwrap to avoid double <pre> nesting with CodeBlock ──
+                pre: ({ children }: any) => <>{children}</>,
 
-                  if (inline) {
+                // ── Code (clean inline badge vs full ChatGPT-style CodeBlock) ──
+                code: ({ className, children, ...props }: any) => {
+                  const codeText = String(children).replace(/\n$/, "");
+                  const hasLanguage = Boolean(className && className.startsWith("language-"));
+                  const isMultiLine = codeText.includes("\n");
+                  const isInline = !hasLanguage && !isMultiLine;
+
+                  if (isInline) {
                     return (
                       <code
                         style={{
-                          background: "rgba(124, 92, 252, 0.15)",
+                          background: "rgba(124, 92, 252, 0.12)",
+                          color: "#A5F3FC",
                           padding: "2px 6px",
+                          margin: "0 2px",
                           borderRadius: "4px",
                           fontSize: "0.85em",
-                          fontFamily: "'JetBrains Mono', monospace",
-                          color: "#E2E8F0",
+                          fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+                          border: "1px solid rgba(124, 92, 252, 0.22)",
+                          display: "inline",
+                          verticalAlign: "baseline",
+                          wordBreak: "break-word",
+                          whiteSpace: "normal",
                         }}
                         {...props}
                       >
@@ -674,7 +686,7 @@ function MessageBubble({
                     );
                   }
 
-                  // Code block with copy button
+                  // Multi-line or explicit language code block with copy header
                   return (
                     <CodeBlock code={codeText} className={className} {...props} />
                   );
@@ -682,41 +694,41 @@ function MessageBubble({
 
                 // Headings
                 h1: ({ children }) => (
-                  <h1 style={{ fontSize: "1.35em", fontWeight: 700, margin: "1.1em 0 0.45em", color: "#F1F5F9" }}>
+                  <h1 style={{ fontSize: "1.35em", fontWeight: 700, margin: "1.2em 0 0.5em", color: "#F8FAFC" }}>
                     {children}
                   </h1>
                 ),
                 h2: ({ children }) => (
-                  <h2 style={{ fontSize: "1.2em", fontWeight: 700, margin: "1em 0 0.4em", color: "#F1F5F9" }}>
+                  <h2 style={{ fontSize: "1.18em", fontWeight: 700, margin: "1.1em 0 0.4em", color: "#F8FAFC" }}>
                     {children}
                   </h2>
                 ),
                 h3: ({ children }) => (
-                  <h3 style={{ fontSize: "1.08em", fontWeight: 600, margin: "0.9em 0 0.35em", color: "#E2E8F0" }}>
+                  <h3 style={{ fontSize: "1.05em", fontWeight: 600, margin: "0.9em 0 0.35em", color: "#E2E8F0" }}>
                     {children}
                   </h3>
                 ),
 
-                p: ({ children }) => <p style={{ margin: "0.55em 0" }}>{children}</p>,
+                p: ({ children }) => <p style={{ margin: "0.65em 0", lineHeight: 1.75 }}>{children}</p>,
 
                 ul: ({ children }) => (
-                  <ul style={{ paddingLeft: "1.4em", margin: "0.6em 0", listStyleType: "disc" }}>
+                  <ul style={{ paddingLeft: "1.4em", margin: "0.65em 0", listStyleType: "disc" }}>
                     {children}
                   </ul>
                 ),
                 ol: ({ children }) => (
-                  <ol style={{ paddingLeft: "1.4em", margin: "0.6em 0", listStyleType: "decimal" }}>
+                  <ol style={{ paddingLeft: "1.4em", margin: "0.65em 0", listStyleType: "decimal" }}>
                     {children}
                   </ol>
                 ),
-                li: ({ children }) => <li style={{ marginBottom: "0.25em" }}>{children}</li>,
+                li: ({ children }) => <li style={{ marginBottom: "0.35em", lineHeight: 1.65 }}>{children}</li>,
 
                 strong: ({ children }) => (
-                  <strong style={{ fontWeight: 600, color: "#F1F5F9" }}>{children}</strong>
+                  <strong style={{ fontWeight: 600, color: "#F8FAFC" }}>{children}</strong>
                 ),
 
                 table: ({ children }) => (
-                  <div style={{ overflowX: "auto", margin: "12px 0" }}>
+                  <div style={{ overflowX: "auto", margin: "14px 0" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px" }}>
                       {children}
                     </table>
@@ -727,9 +739,10 @@ function MessageBubble({
                     style={{
                       border: "1px solid rgba(255,255,255,0.1)",
                       padding: "8px 12px",
-                      background: "rgba(255,255,255,0.05)",
+                      background: "rgba(255,255,255,0.06)",
                       textAlign: "left",
                       fontWeight: 600,
+                      color: "#F8FAFC",
                     }}
                   >
                     {children}
@@ -908,32 +921,40 @@ function CodeBlock({ code, className, ...props }: { code: string; className?: st
     }
   };
 
-  // Extract language from className (e.g. "language-python")
+  // Extract language from className (e.g. "language-python", "language-html")
   const language = className?.replace("language-", "") || "";
 
   return (
-    <div style={{ position: "relative", margin: "12px 0" }}>
-      {/* Header bar with language + copy */}
+    <div
+      style={{
+        position: "relative",
+        margin: "16px 0",
+        borderRadius: "10px",
+        overflow: "hidden",
+        border: "1px solid rgba(255, 255, 255, 0.08)",
+        backgroundColor: "#0d1117",
+        boxShadow: "0 4px 16px rgba(0, 0, 0, 0.35)",
+      }}
+    >
+      {/* Header bar with language + copy (ChatGPT-style) */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "6px 12px",
-          background: "#16181d",
-          borderTopLeftRadius: "10px",
-          borderTopRightRadius: "10px",
-          border: "1px solid rgba(255,255,255,0.08)",
-          borderBottom: "none",
+          padding: "7px 14px",
+          background: "#161b22",
+          borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
         }}
       >
         <span
           style={{
-            fontSize: "11px",
+            fontSize: "11.5px",
             color: "#94A3B8",
             fontFamily: "'JetBrains Mono', monospace",
-            textTransform: "uppercase",
-            letterSpacing: "0.04em",
+            fontWeight: 500,
+            textTransform: "lowercase",
+            letterSpacing: "0.02em",
           }}
         >
           {language || "code"}
@@ -948,9 +969,10 @@ function CodeBlock({ code, className, ...props }: { code: string; className?: st
             gap: "5px",
             padding: "3px 8px",
             borderRadius: "5px",
-            fontSize: "11px",
+            fontSize: "11.5px",
+            fontWeight: 500,
             color: copied ? "#10B981" : "#94A3B8",
-            backgroundColor: "transparent",
+            backgroundColor: copied ? "rgba(16, 185, 129, 0.12)" : "transparent",
             border: "none",
             cursor: "pointer",
             transition: "all 0.15s ease",
@@ -970,13 +992,13 @@ function CodeBlock({ code, className, ...props }: { code: string; className?: st
         >
           {copied ? (
             <>
-              <Check size={12} />
-              <span>Copied</span>
+              <Check size={12} color="#10B981" />
+              <span>Copied!</span>
             </>
           ) : (
             <>
               <Copy size={12} />
-              <span>Copy</span>
+              <span>Copy code</span>
             </>
           )}
         </button>
@@ -985,21 +1007,17 @@ function CodeBlock({ code, className, ...props }: { code: string; className?: st
       {/* Code content */}
       <pre
         style={{
-          background: "#0f1117",
-          border: "1px solid rgba(255,255,255,0.08)",
-          borderTop: "none",
-          borderBottomLeftRadius: "10px",
-          borderBottomRightRadius: "10px",
+          background: "#0d1117",
           padding: "14px 16px",
           overflowX: "auto",
           margin: 0,
           fontSize: "12.5px",
-          lineHeight: 1.55,
+          lineHeight: 1.6,
         }}
       >
         <code
           style={{
-            fontFamily: "'JetBrains Mono', monospace",
+            fontFamily: "'JetBrains Mono', 'Fira Code', 'Consolas', monospace",
             color: "#E2E8F0",
           }}
           className={className}

@@ -1,9 +1,6 @@
 """
 LLM client with automatic provider fallback.
 
-Providers (configurable via LLM_PROVIDER_ORDER in .env):
-    deepseek → gemini → ollama        (default)
-
 Reliability guarantees:
   * Every provider call has a real timeout that also covers *streaming* chunks,
     so a stalled upstream can never hang the request (or the event loop) forever.
@@ -251,7 +248,7 @@ def _gemini_setup(messages: list[dict]) -> tuple[Any, list[dict]]:
 async def _stream_gemini(
     messages: list[dict],
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Stream from Gemini without blocking the event loop.
@@ -261,6 +258,7 @@ async def _stream_gemini(
     single overall deadline (GEMINI_TIMEOUT) that covers first byte *and*
     every subsequent chunk.
     """
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
     model, contents = _gemini_setup(messages)
     if not contents:
         raise ValueError("No user message to send to Gemini")
@@ -276,7 +274,7 @@ async def _stream_gemini(
                 stream=True,
                 generation_config={
                     "temperature": temperature,
-                    "max_output_tokens": max_tokens,
+                    "max_output_tokens": tokens_limit,
                 },
                 request_options={"timeout": timeout},
             )
@@ -312,9 +310,10 @@ async def _stream_gemini(
 async def _complete_gemini(
     messages: list[dict],
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
     """Non-streaming Gemini completion with a hard timeout."""
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
     model, contents = _gemini_setup(messages)
     if not contents:
         raise ValueError("No user message to send to Gemini")
@@ -326,7 +325,7 @@ async def _complete_gemini(
             contents,
             generation_config={
                 "temperature": temperature,
-                "max_output_tokens": max_tokens,
+                "max_output_tokens": tokens_limit,
             },
             request_options={"timeout": timeout},
         )
@@ -359,13 +358,14 @@ async def _iter_openai_stream(stream: Any, timeout: float) -> AsyncGenerator[str
 async def _stream_deepseek(
     messages: list[dict],
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> AsyncGenerator[str, None]:
     client = _get_deepseek_client()
     model = settings.DEEPSEEK_MODEL or "deepseek-chat"
     if model == "deepseek-flash":
         model = "deepseek-chat"
 
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
     timeout = float(settings.DEEPSEEK_TIMEOUT)
     stream = await asyncio.wait_for(
         client.chat.completions.create(
@@ -373,7 +373,7 @@ async def _stream_deepseek(
             messages=messages,
             stream=True,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=tokens_limit,
         ),
         timeout=timeout,
     )
@@ -384,20 +384,21 @@ async def _stream_deepseek(
 async def _complete_deepseek(
     messages: list[dict],
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
     client = _get_deepseek_client()
     model = settings.DEEPSEEK_MODEL or "deepseek-chat"
     if model == "deepseek-flash":
         model = "deepseek-chat"
 
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
     response = await asyncio.wait_for(
         client.chat.completions.create(
             model=model,
             messages=messages,
             stream=False,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=tokens_limit,
         ),
         timeout=float(settings.DEEPSEEK_TIMEOUT),
     )
@@ -413,11 +414,12 @@ async def _complete_deepseek(
 async def _stream_ollama(
     messages: list[dict],
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> AsyncGenerator[str, None]:
     client = _get_ollama_client()
     model = _ollama_model_name()
     timeout = float(settings.OLLAMA_TIMEOUT)
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
 
     stream = await asyncio.wait_for(
         client.chat.completions.create(
@@ -425,7 +427,7 @@ async def _stream_ollama(
             messages=messages,
             stream=True,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=tokens_limit,
             # Ollama defaults to a small context window and would silently
             # truncate long RAG prompts. The OpenAI-compatible endpoint accepts
             # Ollama's `options` object as an extra body field.
@@ -440,10 +442,11 @@ async def _stream_ollama(
 async def _complete_ollama(
     messages: list[dict],
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
     client = _get_ollama_client()
     model = _ollama_model_name()
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
 
     response = await asyncio.wait_for(
         client.chat.completions.create(
@@ -451,7 +454,7 @@ async def _complete_ollama(
             messages=messages,
             stream=False,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=tokens_limit,
             extra_body={"options": {"num_ctx": int(settings.OLLAMA_NUM_CTX)}},
         ),
         timeout=float(settings.OLLAMA_TIMEOUT),
@@ -486,7 +489,7 @@ async def stream_completion(
     messages: list[dict],
     model: Optional[str] = None,  # kept for backwards compatibility
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Stream a chat completion, trying each configured provider in order.
@@ -496,6 +499,7 @@ async def stream_completion(
     text); the error is surfaced instead.
     """
     errors: dict[str, str] = {}
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
 
     for provider in _provider_order():
         if not _provider_enabled(provider):
@@ -526,7 +530,7 @@ async def stream_completion(
         produced = False
         try:
             async for token in _STREAMERS[provider](
-                messages, temperature=temperature, max_tokens=max_tokens
+                messages, temperature=temperature, max_tokens=tokens_limit
             ):
                 produced = True
                 yield token
@@ -555,10 +559,11 @@ async def complete(
     messages: list[dict],
     model: Optional[str] = None,  # kept for backwards compatibility
     temperature: float = 0.15,
-    max_tokens: int = 3000,
+    max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
     """Non-streaming completion with the same fallback/circuit-breaker logic."""
     errors: dict[str, str] = {}
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
 
     for provider in _provider_order():
         if not _provider_enabled(provider):
@@ -573,7 +578,7 @@ async def complete(
 
         try:
             text, prompt_tokens, completion_tokens = await _COMPLETERS[provider](
-                messages, temperature=temperature, max_tokens=max_tokens
+                messages, temperature=temperature, max_tokens=tokens_limit
             )
             _mark_success(provider)
             return text, prompt_tokens, completion_tokens

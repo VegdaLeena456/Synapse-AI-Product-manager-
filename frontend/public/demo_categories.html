@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Brand Battles - Choose Categories</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #05070c;
+      color: #ffffff;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+
+    /* Mobile Frame */
+    .mobile-frame {
+      width: 100%;
+      max-width: 410px;
+      min-height: 860px;
+      background: #020408;
+      border-radius: 44px;
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      padding: 14px 22px 28px;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: #ffffff;
+      padding: 4px 6px 14px;
+    }
+
+    .island-pill {
+      width: 82px;
+      height: 22px;
+      background: #000000;
+      border-radius: 20px;
+    }
+
+    .status-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .battery-badge {
+      background: #facc15;
+      color: #000;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    /* Top Navigation */
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: relative;
+      margin-bottom: 22px;
+    }
+
+    .back-btn {
+      background: none;
+      border: none;
+      color: #ffffff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      transition: background 0.2s;
+    }
+
+    .back-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .logo-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .brand-icon {
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: -1.5px;
+      line-height: 1;
+      color: #ffffff;
+    }
+
+    .brand-title {
+      font-size: 8px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #94a3b8;
+      text-transform: uppercase;
+      margin-top: 3px;
+    }
+
+    /* Headings */
+    .header-section {
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    .main-title {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      color: #ffffff;
+      margin-bottom: 6px;
+    }
+
+    .sub-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: #94a3b8;
+    }
+
+    /* 2-Column Grid */
+    .category-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+
+    .category-card {
+      background: #090e18;
+      border: 1px solid #1a2336;
+      border-radius: 20px;
+      height: 98px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      cursor: pointer;
+      padding: 10px 12px;
+      text-align: center;
+      position: relative;
+      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .category-card:hover {
+      border-color: #2c3a59;
+      transform: translateY(-2px);
+    }
+
+    /* Active / Selected State with Cyan Neon Glow */
+    .category-card.selected {
+      background: #071224;
+      border: 1.5px solid #00c2ff;
+      box-shadow: 0 0 16px rgba(0, 194, 255, 0.4), inset 0 0 12px rgba(0, 194, 255, 0.15);
+      transform: translateY(-1px);
+    }
+
+    .category-card.selected .card-icon svg {
+      stroke: #00d2ff;
+      filter: drop-shadow(0 0 6px rgba(0, 210, 255, 0.6));
+    }
+
+    .card-icon {
+      width: 32px;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .card-icon svg {
+      width: 26px;
+      height: 26px;
+      stroke: #00b4d8;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      transition: all 0.2s ease;
+    }
+
+    .card-label {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #f1f5f9;
+      line-height: 1.25;
+      max-width: 130px;
+    }
+
+    /* Footer Info */
+    .footer-section {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .info-text {
+      font-size: 11.5px;
+      color: #64748b;
+      text-align: center;
+      line-height: 1.45;
+      padding: 0 12px;
+    }
+
+    /* Submit Button */
+    .submit-btn {
+      width: 100%;
+      height: 52px;
+      border-radius: 26px;
+      border: none;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.25s ease;
+      background: linear-gradient(135deg, #0055ff 0%, #0036bb 100%);
+      color: #ffffff;
+      box-shadow: 0 6px 20px rgba(0, 85, 255, 0.45);
+    }
+
+    .submit-btn:hover:not(:disabled) {
+      filter: brightness(1.15);
+      box-shadow: 0 8px 26px rgba(0, 85, 255, 0.65);
+      transform: translateY(-1px);
+    }
+
+    .submit-btn:disabled {
+      background: #151d2d;
+      color: #475569;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    /* Home Indicator */
+    .home-indicator {
+      width: 125px;
+      height: 4px;
+      background: #ffffff;
+      border-radius: 3px;
+      margin: 18px auto 0;
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="mobile-frame">
+    <!-- Status Bar -->
+    <div class="status-bar">
+      <span>9:41</span>
+      <div class="island-pill"></div>
+      <div class="status-right">
+        <span>5G</span>
+        <span class="battery-badge">32%</span>
+      </div>
+    </div>
+
+    <!-- Top Navigation -->
+    <div class="nav-bar">
+      <button class="back-btn" aria-label="Go back" onclick="alert('Back tapped')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
+
+      <div class="logo-container">
+        <span class="brand-icon">BB</span>
+        <span class="brand-title">Brand Battles</span>
+      </div>
+
+      <div style="width: 36px;"></div> <!-- Spacer -->
+    </div>
+
+    <!-- Header Section -->
+    <div class="header-section">
+      <h1 class="main-title">Choose Categories</h1>
+      <p class="sub-title" id="selectionStatus">Choose up to 3 Categories (<span id="selectedCount">3</span>/3 selected)</p>
+    </div>
+
+    <!-- 10 Categories Grid -->
+    <div class="category-grid" id="categoryGrid">
+      <!-- Cards rendered dynamically by JS -->
+    </div>
+
+    <!-- Footer Section -->
+    <div class="footer-section">
+      <p class="info-text">
+        Select your interests to explore Brand Battles, rewards, and deals across the categories you love.
+      </p>
+
+      <button id="submitBtn" class="submit-btn" onclick="submitSelection()">
+        Submit (<span id="btnCount">3</span>)
+      </button>
+
+      <div class="home-indicator"></div>
+    </div>
+  </div>
+
+  <script>
+    // 10 Full Categories Extracted from Figma "Choose Category 16"
+    const CATEGORIES = [
+      {
+        id: "fashion",
+        name: "Fashion & Accessories",
+        iconSvg: `<svg viewBox="0 0 24 24"><path d="M6 3h12l-2 5H8L6 3z"/><path d="M8 8l-4 13h16l-4-13"/><path d="M10 3a2 2 0 0 0 4 0"/></svg>`
+      },
+      {
+        id: "beauty",
+        name: "Beauty & Personal care",
+        selected: true,
+        iconSvg: `<svg viewBox="0 0 24 24"><path d="M9 3h6v4H9z"/><path d="M7 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="14" r="2"/></svg>`
+      },
+      {
+        id: "tech",
+        name: "Tech & Electronics",
+        iconSvg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/><path d="M12 16v4"/></svg>`
+      },
+      {
+        id: "sports",
+        name: "Sports & Outdoors",
+        iconSvg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18"/><path d="M3 12h18"/></svg>`
+      },
+      {
+        id: "kids",
+        name: "Kids & Baby",
+        iconSvg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a6 6 0 0 1 12 0v2"/><circle cx="9" cy="8" r="0.5" fill="currentColor"/><circle cx="15" cy="8" r="0.5" fill="currentColor"/></svg>`
+      },
+      {
+        id: "health",
+        name: "Health & Wellness",
+        iconSvg: `<svg viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M12 8v4"/><path d="M10 10h4"/></svg>`
+      },
+      {
+        id: "pets",
+        name: "Pets",
+        selected: true,
+        iconSvg: `<svg viewBox="0 0 24 24"><circle cx="7" cy="8.5" r="2"/><circle cx="17" cy="8.5" r="2"/><circle cx="12" cy="5.5" r="2"/><path d="M12 11.5c-3 0-5.5 2-5.5 5 0 2.5 2 4.5 5.5 4.5s5.5-2 5.5-4.5c0-3-2.5-5-5.5-5z"/></svg>`
+      },
+      {
+        id: "food",
+        name: "Food & Beverage",
+        iconSvg: `<svg viewBox="0 0 24 24"><path d="M18 2v20"/><path d="M6 2v7a3 3 0 0 0 6 0V2"/><path d="M9 2v20"/><path d="M21 15V2a3 3 0 0 0-3 3v10"/></svg>`
+      },
+      {
+        id: "home",
+        name: "Home & Living",
+        iconSvg: `<svg viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 0-1-1h-2a1 1 0 0 0-1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>`
+      },
+      {
+        id: "lifestyle",
+        name: "Lifestyle Deals",
+        selected: true,
+        iconSvg: `<svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`
+      }
+    ];
+
+    const MAX_SELECTION = 3;
+    const selectedIds = new Set(CATEGORIES.filter(c => c.selected).map(c => c.id));
+
+    function renderCards() {
+      const grid = document.getElementById("categoryGrid");
+      grid.innerHTML = "";
+
+      CATEGORIES.forEach(item => {
+        const isSelected = selectedIds.has(item.id);
+        const card = document.createElement("div");
+        card.className = `category-card ${isSelected ? 'selected' : ''}`;
+        card.setAttribute("role", "checkbox");
+        card.setAttribute("aria-checked", isSelected);
+        card.onclick = () => toggleCategory(item.id);
+
+        card.innerHTML = `
+          <div class="card-icon">${item.iconSvg}</div>
+          <span class="card-label">${item.name}</span>
+        `;
+        grid.appendChild(card);
+      });
+
+      updateUI();
+    }
+
+    function toggleCategory(id) {
+      if (selectedIds.has(id)) {
+        selectedIds.delete(id);
+      } else {
+        if (selectedIds.size >= MAX_SELECTION) {
+          alert("You can select up to 3 categories only.");
+          return;
+        }
+        selectedIds.add(id);
+      }
+      renderCards();
+    }
+
+    function updateUI() {
+      const count = selectedIds.size;
+      document.getElementById("selectedCount").textContent = count;
+      document.getElementById("btnCount").textContent = count;
+      const submitBtn = document.getElementById("submitBtn");
+      submitBtn.disabled = count === 0;
+    }
+
+    function submitSelection() {
+      const selectedNames = CATEGORIES.filter(c => selectedIds.has(c.id)).map(c => c.name);
+      alert("Submitted Preferences:\n\n" + selectedNames.map(n => "• " + n).join("\n"));
+    }
+
+    // Initialize on load
+    renderCards();
+  </script>
+</body>
+</html>
+

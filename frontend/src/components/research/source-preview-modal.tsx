@@ -866,16 +866,40 @@ export function SourcePreviewModal({
 
                   {/* Figma Snapshot Image */}
                   {(() => {
-                    // Extract snapshot_url from chunk metadata
-                    const snapshotUrl = contentData?.chunks?.[0]?.metadata?.snapshot_url
+                    const rawSnapshotUrl = contentData?.chunks?.[0]?.metadata?.snapshot_url
                       || source.metadata?.snapshot_url;
                     
-                    if (snapshotUrl) {
+                    if (rawSnapshotUrl) {
+                      // Normalize URL: resolve relative storage keys via the API proxy
+                      const snapshotUrl = rawSnapshotUrl.startsWith("http") || rawSnapshotUrl.startsWith("data:")
+                        ? rawSnapshotUrl
+                        : rawSnapshotUrl.startsWith("/api/v1/")
+                          ? rawSnapshotUrl
+                          : `/api/v1/storage/${rawSnapshotUrl.replace(/^\/+/, "")}`;
+
                       return (
                         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                          <span style={{ fontSize: "12px", fontWeight: 600, color: "#94A3B8", textTransform: "uppercase" }}>
-                            Design Snapshot
-                          </span>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                            <span style={{ fontSize: "12px", fontWeight: 600, color: "#94A3B8", textTransform: "uppercase" }}>
+                              Design Snapshot
+                            </span>
+                            <a
+                              href={snapshotUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontSize: "12px",
+                                color: "#A259FF",
+                                textDecoration: "none",
+                              }}
+                            >
+                              <ExternalLink size={12} />
+                              <span>Open full size</span>
+                            </a>
+                          </div>
                           <div
                             style={{
                               display: "flex",

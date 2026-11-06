@@ -27,8 +27,20 @@ MIN_CHUNK_SIZE = 80     # discard very tiny chunks
 # could only ever see half of it.
 LIST_CHUNK_MAX = 2600
 
-# Sentence boundary pattern
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"])")
+# Sentence boundary pattern. The second alternative handles extracted web text
+# where the whitespace between sentences was lost ("…devices.- GameZone").
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])\s+(?=[A-Z\"])|(?<=[.!?])(?=[A-Z][a-z])"
+)
+
+# Websites are frequently extracted as one run-on line where every card is glued
+# to the previous sentence:
+#   "… technology and innovation.- Aura Retail  - Web Application A headless …"
+# Downstream list detection is line-based, so a page like this reports zero list
+# items and "list all projects" answers partially. These patterns rebuild the
+# item / description structure before sentence splitting.
+_RUN_ON_ITEM_RE = re.compile(r"(?<=[.!?])\s*-\s+(?=[A-Z0-9])")
+_RUN_ON_DESC_RE = re.compile(r"[ \t]{2,}-\s+")
 
 # A paragraph that starts a Markdown list item or heading should be split by
 # lines (see _sentence_split).
@@ -76,8 +88,15 @@ def _chunk_page(page: PageChunk, start_index: int) -> list[TextChunk]:
     if not text.strip():
         return []
 
-    # Split into sentences
-    sentences = _sentence_split(text)
+    text = _normalize_run_on_lists(text)
+
+    # Split into sentences, then hard-wrap anything that is still oversized so a
+    # flattened page can never become a single unusable chunk.
+    sentences = [
+        piece
+        for sentence in _sentence_split(text)
+        for piece in _split_oversized(sentence)
+    ]
     if not sentences:
         return []
 
@@ -148,6 +167,49 @@ def _join_sentences(sentences: list[str]) -> str:
     if sum(1 for sentence in sentences if _LIST_LINE_RE.match(sentence)) >= 2:
         return "\n".join(sentences)
     return " ".join(sentences)
+
+
+def _normalize_run_on_lists(text: str) -> str:
+    """
+    Restore line structure for pages extracted as a single run-on line.
+
+    Turns ``"… innovation.- Aura Retail  - Web Application A headless …"`` into::
+
+        …
+        - Aura Retail
+          - Web Application A headless …
+
+    Without this, every downstream list detector (``_described_item_count``,
+    ``extract_list_items``, ``find_best_list_chunk``) sees one paragraph and
+    reports zero items, which is why "list all projects" answered partially.
+    """
+    if "-" not in text:
+        return text
+    normalized = _RUN_ON_ITEM_RE.sub("\n- ", text)
+    normalized = _RUN_ON_DESC_RE.sub("\n  - ", normalized)
+    return normalized
+
+
+def _split_oversized(sentence: str, size: int = CHUNK_SIZE) -> list[str]:
+    """Hard-wrap a sentence that is too long to embed as one unit."""
+    if len(sentence) <= LIST_CHUNK_MAX:
+        return [sentence]
+
+    pieces: list[str] = []
+    current: list[str] = []
+    current_len = 0
+    for word in sentence.split():
+        addition = len(word) + (1 if current else 0)
+        if current and current_len + addition > size:
+            pieces.append(" ".join(current))
+            current = []
+            current_len = 0
+            addition = len(word)
+        current.append(word)
+        current_len += addition
+    if current:
+        pieces.append(" ".join(current))
+    return pieces
 
 
 def _sentence_split(text: str) -> list[str]:

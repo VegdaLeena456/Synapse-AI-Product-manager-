@@ -186,7 +186,11 @@ async def _general_chat_stream(
     await db.commit()
 
     full_response = ""
-    async for token in stream_completion(messages, temperature=0.3):
+    async for token in stream_completion(
+        messages,
+        temperature=0.3,
+        max_tokens=settings.LLM_MAX_TOKENS,
+    ):
         full_response += token
         yield SSETextChunk(content=token).model_dump_json()
 
@@ -364,6 +368,7 @@ async def _rag_pipeline(
         source_count=len(set(c.source_id for c in retrieved)),
         list_items=list_hint,
         mode_slug=request.mode_slug,
+        query=request.message,
     )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -379,7 +384,11 @@ async def _rag_pipeline(
 
     # ── 11. Stream LLM response (no transaction open) ─────────────────────────
     full_response = ""
-    async for token in stream_completion(messages, temperature=0.0):
+    async for token in stream_completion(
+        messages,
+        temperature=0.0,
+        max_tokens=settings.LLM_MAX_TOKENS,
+    ):
         full_response += token
         yield SSETextChunk(content=token).model_dump_json()
 
@@ -510,10 +519,13 @@ _FOLLOWUP_RE = re.compile(
 
 
 def _is_followup_query(query: str) -> bool:
-    """Check if a query is a follow-up that depends on conversation context."""
-    words = query.split()
-    if len(words) <= 4:
-        return True
+    """Check if a query is a follow-up that depends on conversation context.
+
+    A short imperative such as "list all projects" is self-contained even
+    though it is only three words, so length alone must not mark it as a
+    follow-up — otherwise stale assistant answers are kept for exactly the
+    queries that need to be re-derived from fresh sources.
+    """
     return bool(_FOLLOWUP_RE.search(query))
 
 

@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     # window and silently truncates long RAG prompts).
     OLLAMA_NUM_CTX: int = 8192
 
+    # Maximum tokens returned by LLM completion/streaming (raised to 8192 for rich code output)
+    LLM_MAX_TOKENS: int = 8192
+
 
     # ── Fallback behaviour ────────────────────────────────────────────────────
     # Order in which providers are tried. Override with JSON in .env, e.g.
