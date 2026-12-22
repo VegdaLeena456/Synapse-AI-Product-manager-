@@ -50,17 +50,22 @@ export async function getAuthToken(): Promise<string> {
       // fallback
     }
   }
-  return "Bearer dev";
+  return process.env.NODE_ENV === "production" ? "" : "Bearer dev";
+}
+
+async function getAuthorizationHeaders(): Promise<Record<string, string>> {
+  const authHeader = await getAuthToken();
+  return authHeader ? { Authorization: authHeader } : {};
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const url = `${API_BASE}${path}`;
-  const authHeader = await getAuthToken();
+  const authHeaders = await getAuthorizationHeaders();
   const res = await fetch(url, {
     ...options,
     headers: {
       "Content-Type": "application/json",
-      "Authorization": authHeader,
+      ...authHeaders,
       ...options.headers,
     },
   });
@@ -84,6 +89,59 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return json.data as T;
 }
 
+export function isInternalStorageUrl(rawUrl: string): boolean {
+  const value = rawUrl.trim();
+  if (!value || value.startsWith("data:") || value.startsWith("blob:")) return false;
+  if (value.startsWith("/api/v1/storage/") || value.startsWith("/storage/")) return true;
+  if (value.startsWith(`${API_BASE}/storage/`)) return true;
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      return parsed.pathname.startsWith("/api/v1/storage/") || parsed.pathname.startsWith("/storage/");
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function resolveStorageUrl(rawUrl: string): string {
+  const value = rawUrl.trim();
+  if (!value) return value;
+  if (value.startsWith("data:") || value.startsWith("blob:")) return value;
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.pathname.startsWith("/api/v1/storage/") || parsed.pathname.startsWith("/storage/")) {
+        const storagePath = parsed.pathname.replace(/^\/api\/v1/, "");
+        return `${API_BASE}${storagePath}${parsed.search}`;
+      }
+    } catch {
+      return value;
+    }
+    return value;
+  }
+  if (value.startsWith(`${API_BASE}/storage/`)) return value;
+  const storagePath = value.startsWith("/api/v1/storage/")
+    ? value.slice("/api/v1".length)
+    : value.startsWith("/storage/")
+      ? value
+      : `/storage/${value.replace(/^\/+/, "")}`;
+  return `${API_BASE}${storagePath}`;
+}
+
+export async function downloadStorageBlob(rawUrl: string): Promise<Blob> {
+  if (!isInternalStorageUrl(rawUrl)) {
+    throw new APIError("Not an internal storage URL", 400);
+  }
+  const authHeaders = await getAuthorizationHeaders();
+  const res = await fetch(resolveStorageUrl(rawUrl), { headers: authHeaders });
+  if (!res.ok) {
+    throw new APIError("Failed to fetch stored object", res.status);
+  }
+  return await res.blob();
+}
+
 // ── Projects ──────────────────────────────────────────────────────────────────
 
 export const projectsAPI = {
@@ -103,12 +161,10 @@ export const sourcesAPI = {
     const formData = new FormData();
     formData.append("file", file);
     if (name) formData.append("name", name);
-    const authHeader = await getAuthToken();
+    const authHeaders = await getAuthorizationHeaders();
     const res = await fetch(`${API_BASE}/projects/${projectId}/sources/upload`, {
       method: "POST",
-      headers: {
-        "Authorization": authHeader,
-      },
+      headers: authHeaders,
       body: formData,
     });
     if (!res.ok) {
@@ -146,14 +202,10 @@ export const sourcesAPI = {
     }),
   getContent: (projectId: string, sourceId: string) =>
     request<any>(`/projects/${projectId}/sources/${sourceId}/content`),
-  getFileUrl: (projectId: string, sourceId: string) =>
-    `${API_BASE}/projects/${projectId}/sources/${sourceId}/file`,
   downloadBlob: async (projectId: string, sourceId: string): Promise<Blob> => {
-    const authHeader = await getAuthToken();
+    const authHeaders = await getAuthorizationHeaders();
     const res = await fetch(`${API_BASE}/projects/${projectId}/sources/${sourceId}/file`, {
-      headers: {
-        "Authorization": authHeader,
-      },
+      headers: authHeaders,
     });
     if (!res.ok) {
       throw new APIError("Failed to fetch file", res.status);
@@ -184,12 +236,12 @@ export async function streamChat(
   sessionId: string | null,
   callbacks: ChatStreamCallbacks,
 ): Promise<void> {
-  const authHeader = await getAuthToken();
+  const authHeaders = await getAuthorizationHeaders();
   const res = await fetch(`${API_BASE}/projects/${projectId}/chat/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Authorization": authHeader,
+      ...authHeaders,
     },
     body: JSON.stringify({
       message,

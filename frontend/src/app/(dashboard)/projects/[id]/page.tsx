@@ -55,6 +55,8 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   citations: Citation[];
+  provider?: string;
+  model?: string;
   isStreaming?: boolean;
   createdAt?: string;
 }
@@ -177,6 +179,8 @@ export default function ResearchHubPage({ params }: { params: Promise<{ id: stri
             role: msg.role,
             content: msg.content,
             citations: msg.citations || [],
+            provider: msg.provider ?? undefined,
+            model: msg.model ?? undefined,
             createdAt: msg.created_at,
           }));
         setMessages(formattedMessages);
@@ -437,11 +441,13 @@ export default function ResearchHubPage({ params }: { params: Promise<{ id: stri
             localStorage.setItem(`chat_session_${projectId}`, meta.session_id);
           }
           
-          //  UPDATE THE MESSAGE WITH THE PROVIDER NAME
-          if (meta.provider) {
+          // UPDATE THE MESSAGE WITH THE PROVIDER + MODEL NAME
+          if (meta.provider || meta.model) {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId ? { ...m, provider: meta.provider } : m
+                m.id === assistantId
+                  ? { ...m, provider: meta.provider ?? m.provider, model: meta.model ?? m.model }
+                  : m
               )
             );
           }

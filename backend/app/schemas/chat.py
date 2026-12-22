@@ -59,6 +59,7 @@ class SSEMetadata(BaseModel):
     prompt_tokens: Optional[int] = None
     completion_tokens: Optional[int] = None
     provider: Optional[str] = None
+    model: Optional[str] = None
 
 
 class SSEError(BaseModel):
@@ -81,6 +82,8 @@ class MessageOut(BaseModel):
     content: str
     citations: list[CitationOut]
     selected_source_ids: list[Any]
+    provider: Optional[str] = None
+    model: Optional[str] = None
     created_at: datetime
 
 

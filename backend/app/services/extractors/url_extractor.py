@@ -3,12 +3,12 @@ Website URL extractor using requests + BeautifulSoup.
 Strips navigation, ads, scripts — extracts main article content.
 """
 import re
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
-import requests
 from bs4 import BeautifulSoup, Tag
 
 from app.services.extractors.base import ExtractionResult, PageChunk
+from app.utils.url_safety import fetch_public_url
 
 _HEADERS = {
     "User-Agent": (
@@ -48,9 +48,7 @@ def extract_url(url: str, timeout: int = 15) -> ExtractionResult:
     """
     result = ExtractionResult()
 
-    resp = requests.get(url, headers=_HEADERS, timeout=timeout)
-    resp.raise_for_status()
-
+    resp = fetch_public_url(url, headers=_HEADERS, timeout=timeout)
     soup = BeautifulSoup(resp.text, "html.parser")
 
     # Get page metadata
@@ -100,10 +98,11 @@ def extract_url(url: str, timeout: int = 15) -> ExtractionResult:
         char_offset += len(text) + 2
 
     result.metadata = {
-        "url": url,
+        "url": resp.url,
+        "requested_url": url,
         "title": title,
         "description": description,
-        "domain": urlparse(url).netloc,
+        "domain": urlparse(resp.url).netloc,
         "section_count": len(sections),
         "status_code": resp.status_code,
         "content_type": resp.headers.get("content-type", ""),

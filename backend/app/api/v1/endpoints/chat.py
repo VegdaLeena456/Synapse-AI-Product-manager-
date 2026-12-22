@@ -176,5 +176,7 @@ def _message_to_out(m: Message) -> MessageOut:
         content=m.content,
         citations=citations,
         selected_source_ids=m.selected_source_ids or [],
+        provider=m.provider,
+        model=m.model,
         created_at=m.created_at,
     )

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -31,7 +32,35 @@ from app.core.logging import logger
 
 
 # ── Current Provider ───────────────────────────────────────────────────────────────────
-current_provider = contextvars.ContextVar("current_provider", default=None) 
+current_provider = contextvars.ContextVar("current_provider", default=None)
+current_model = contextvars.ContextVar("current_model", default=None)
+
+
+def _dedupe_models(models: list[str], fallback: str = "openrouter/free") -> list[str]:
+    ordered: list[str] = []
+    for model in models:
+        model = (model or "").strip()
+        if model and model not in ordered:
+            ordered.append(model)
+    if fallback not in ordered:
+        ordered.append(fallback)
+    return ordered
+
+
+def openrouter_models() -> list[str]:
+    """Ordered OpenRouter chat models, always ending with ``openrouter/free``."""
+    models = [m for m in (settings.OPENROUTER_MODELS or []) if isinstance(m, str)]
+    if not models and settings.OPENROUTER_MODEL:
+        models = [settings.OPENROUTER_MODEL]
+    return _dedupe_models(models or ["openrouter/free"])
+
+
+def openrouter_vision_models() -> list[str]:
+    """Ordered vision-capable OpenRouter models for image OCR."""
+    models = [m for m in (settings.OPENROUTER_VISION_MODELS or []) if isinstance(m, str)]
+    if not models and settings.OPENROUTER_VISION_MODEL:
+        models = [settings.OPENROUTER_VISION_MODEL]
+    return _dedupe_models(models or ["openrouter/free"])
 
 class LLMUnavailableError(RuntimeError):
     """Raised when no configured LLM provider could produce a response."""
@@ -47,7 +76,9 @@ class LLMUnavailableError(RuntimeError):
 # ── Clients ───────────────────────────────────────────────────────────────────
 
 _deepseek_client: Optional[AsyncOpenAI] = None
+_openrouter_client: Optional[AsyncOpenAI] = None
 _ollama_client: Optional[AsyncOpenAI] = None
+_ollama_http: Optional[httpx.AsyncClient] = None
 
 
 def _normalize_base_url(url: str, default: str) -> str:
@@ -86,6 +117,49 @@ def _ollama_model_name() -> str:
     return model
 
 
+def _ollama_native_base() -> str:
+    """Ollama's native API base URL (``/api/chat`` lives here, not under /v1)."""
+    url = _normalize_ollama_base_url(settings.OLLAMA_BASE_URL)
+    if url.endswith("/v1"):
+        url = url[: -len("/v1")]
+    return url.rstrip("/")
+
+
+def _ollama_chat_payload(
+    messages: list[dict],
+    temperature: float,
+    max_tokens: int,
+    stream: bool,
+) -> dict[str, Any]:
+    """
+    Body for Ollama's native ``/api/chat`` endpoint.
+
+    ``think`` is a native-only field: the OpenAI-compatible ``/v1`` handler
+    silently ignores it, so reasoning models keep emitting hidden CoT tokens
+    that consume the output budget and delay the first visible token. ``num_ctx``
+    must also be passed here explicitly so long RAG prompts are not truncated.
+    """
+    return {
+        "model": _ollama_model_name(),
+        "messages": messages,
+        "stream": stream,
+        "think": bool(settings.OLLAMA_THINK),
+        "options": {
+            "temperature": temperature,
+            "num_ctx": int(settings.OLLAMA_NUM_CTX),
+            "num_predict": int(max_tokens),
+        },
+    }
+
+
+def _ollama_usage(data: dict[str, Any]) -> tuple[int, int]:
+    """Extract (prompt_tokens, completion_tokens) from a native response."""
+    return (
+        int(data.get("prompt_eval_count") or 0),
+        int(data.get("eval_count") or 0),
+    )
+
+
 def _get_deepseek_client() -> AsyncOpenAI:
     global _deepseek_client
     if _deepseek_client is None:
@@ -100,6 +174,26 @@ def _get_deepseek_client() -> AsyncOpenAI:
     return _deepseek_client
 
 
+def _get_openrouter_client() -> AsyncOpenAI:
+    global _openrouter_client
+    if _openrouter_client is None:
+        headers: dict[str, str] = {}
+        if settings.OPENROUTER_SITE_URL:
+            headers["HTTP-Referer"] = settings.OPENROUTER_SITE_URL
+        if settings.OPENROUTER_APP_NAME:
+            headers["X-Title"] = settings.OPENROUTER_APP_NAME
+        _openrouter_client = AsyncOpenAI(
+            api_key=settings.OPENROUTER_API_KEY or "missing",
+            base_url=_normalize_base_url(
+                settings.OPENROUTER_BASE_URL, "https://openrouter.ai/api/v1"
+            ),
+            timeout=settings.OPENROUTER_TIMEOUT,
+            max_retries=0,
+            default_headers=headers or None,
+        )
+    return _openrouter_client
+
+
 def _get_ollama_client() -> AsyncOpenAI:
     global _ollama_client
     if _ollama_client is None:
@@ -112,6 +206,17 @@ def _get_ollama_client() -> AsyncOpenAI:
             http_client=httpx.AsyncClient(trust_env=False) 
         )
     return _ollama_client
+
+
+def _get_ollama_http_client() -> httpx.AsyncClient:
+    """Shared client for Ollama's native API (keeps the TLS connection warm)."""
+    global _ollama_http
+    if _ollama_http is None:
+        _ollama_http = httpx.AsyncClient(
+            trust_env=False,
+            timeout=httpx.Timeout(float(settings.OLLAMA_TIMEOUT), connect=15.0),
+        )
+    return _ollama_http
 
 
 # ── Provider health / circuit breaker ─────────────────────────────────────────
@@ -195,7 +300,7 @@ def _mark_failure(provider: str, error: BaseException) -> None:
 
 def _provider_order() -> list[str]:
     """Configured provider order, filtered to known providers."""
-    known = ("ollama", "gemini", "deepseek")
+    known = ("ollama", "gemini", "deepseek", "openrouter")
     configured = [
         p.strip().lower()
         for p in (settings.LLM_PROVIDER_ORDER or [])
@@ -215,6 +320,8 @@ def _provider_order() -> list[str]:
 def _provider_enabled(provider: str) -> bool:
     if provider == "deepseek":
         return bool(settings.DEEPSEEK_API_KEY)
+    if provider == "openrouter":
+        return bool(settings.OPENROUTER_API_KEY)
     if provider == "gemini":
         return bool(settings.GEMINI_API_KEY)
     return True  # Ollama is local and always attempted
@@ -259,6 +366,7 @@ async def _stream_gemini(
     every subsequent chunk.
     """
     tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
+    current_model.set(settings.GEMINI_MODEL)
     model, contents = _gemini_setup(messages)
     if not contents:
         raise ValueError("No user message to send to Gemini")
@@ -314,6 +422,7 @@ async def _complete_gemini(
 ) -> tuple[str, int, int]:
     """Non-streaming Gemini completion with a hard timeout."""
     tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
+    current_model.set(settings.GEMINI_MODEL)
     model, contents = _gemini_setup(messages)
     if not contents:
         raise ValueError("No user message to send to Gemini")
@@ -342,17 +451,57 @@ async def _complete_gemini(
 
 # ── OpenAI-compatible providers (DeepSeek, Ollama) ─────────────────────────────
 
-async def _iter_openai_stream(stream: Any, timeout: float) -> AsyncGenerator[str, None]:
-    """Iterate an OpenAI stream, enforcing a timeout per chunk."""
+async def _iter_openai_stream(
+    stream: Any,
+    timeout: float,
+    on_model: Optional[Callable[[str], Any]] = None,
+) -> AsyncGenerator[str, None]:
+    """
+    Iterate an OpenAI-style stream, enforcing a timeout per chunk.
+
+    ``on_model`` is called with the actual model name reported by the provider
+    (useful when a router like ``openrouter/free`` picks a concrete model).
+
+    Reasoning deltas (``delta.reasoning`` / ``delta.reasoning_content``) are
+    chain-of-thought, not answer text. They are logged and discarded here; the
+    fix for "reasoning eats the answer budget" is to disable thinking at the
+    provider level (see ``_stream_ollama``), because discarding the tokens after
+    the model already spent them does not free the budget.
+    """
     iterator = stream.__aiter__()
+    reasoning_chars = 0
+    content_chars = 0
+    last_model: Optional[str] = None
     while True:
         try:
             chunk = await asyncio.wait_for(iterator.__anext__(), timeout=timeout)
         except StopAsyncIteration:
-            return
+            break
+        chunk_model = getattr(chunk, "model", None)
+        if chunk_model and chunk_model != last_model:
+            last_model = chunk_model
+            if on_model is not None:
+                on_model(chunk_model)
         delta = chunk.choices[0].delta if getattr(chunk, "choices", None) else None
-        if delta is not None and getattr(delta, "content", None):
-            yield delta.content
+        if delta is None:
+            continue
+        content = getattr(delta, "content", None)
+        if content:
+            content_chars += len(content)
+            yield content
+            continue
+        reasoning = getattr(delta, "reasoning", None) or getattr(
+            delta, "reasoning_content", None
+        )
+        if reasoning:
+            reasoning_chars += len(reasoning)
+
+    if reasoning_chars:
+        logger.warning(
+            "LLM stream produced hidden reasoning tokens that were discarded",
+            reasoning_chars=reasoning_chars,
+            answer_chars=content_chars,
+        )
 
 
 async def _stream_deepseek(
@@ -365,6 +514,7 @@ async def _stream_deepseek(
     if model == "deepseek-flash":
         model = "deepseek-chat"
 
+    current_model.set(model)
     tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
     timeout = float(settings.DEEPSEEK_TIMEOUT)
     stream = await asyncio.wait_for(
@@ -391,6 +541,7 @@ async def _complete_deepseek(
     if model == "deepseek-flash":
         model = "deepseek-chat"
 
+    current_model.set(model)
     tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
     response = await asyncio.wait_for(
         client.chat.completions.create(
@@ -411,32 +562,216 @@ async def _complete_deepseek(
     )
 
 
+async def _stream_openrouter(
+    messages: list[dict],
+    temperature: float = 0.15,
+    max_tokens: Optional[int] = None,
+) -> AsyncGenerator[str, None]:
+    client = _get_openrouter_client()
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
+    timeout = float(settings.OPENROUTER_TIMEOUT)
+    errors: list[str] = []
+
+    for model in openrouter_models():
+        current_model.set(model)
+        try:
+            stream = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    stream=True,
+                    temperature=temperature,
+                    max_tokens=tokens_limit,
+                    extra_body={"reasoning": {"enabled": False}},
+                ),
+                timeout=timeout,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors.append(f"{model}: {_short(str(exc), 160)}")
+            logger.warning(
+                "OpenRouter model unavailable — trying next",
+                model=model,
+                error=_short(str(exc), 200),
+            )
+            continue
+
+        produced = False
+        try:
+            async for token in _iter_openai_stream(
+                stream, timeout, on_model=current_model.set
+            ):
+                produced = True
+                yield token
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if produced:
+                raise
+            errors.append(f"{model}: {_short(str(exc), 160)}")
+            logger.warning(
+                "OpenRouter model stream failed — trying next",
+                model=model,
+                error=_short(str(exc), 200),
+            )
+        else:
+            if produced:
+                return
+            errors.append(f"{model}: empty response")
+            logger.warning("OpenRouter model returned no content — trying next", model=model)
+        finally:
+            with contextlib.suppress(BaseException):
+                await stream.aclose()
+
+    raise RuntimeError("All OpenRouter models failed — " + " | ".join(errors))
+
+
+async def _complete_openrouter(
+    messages: list[dict],
+    temperature: float = 0.15,
+    max_tokens: Optional[int] = None,
+) -> tuple[str, int, int]:
+    client = _get_openrouter_client()
+    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
+    timeout = float(settings.OPENROUTER_TIMEOUT)
+    errors: list[str] = []
+
+    for model in openrouter_models():
+        current_model.set(model)
+        try:
+            response = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    stream=False,
+                    temperature=temperature,
+                    max_tokens=tokens_limit,
+                    extra_body={"reasoning": {"enabled": False}},
+                ),
+                timeout=timeout,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors.append(f"{model}: {_short(str(exc), 160)}")
+            logger.warning(
+                "OpenRouter model unavailable — trying next",
+                model=model,
+                error=_short(str(exc), 200),
+            )
+            continue
+
+        actual_model = getattr(response, "model", None) or model
+        current_model.set(actual_model)
+        text = (response.choices[0].message.content or "").strip()
+        if not text:
+            errors.append(f"{model}: empty response")
+            logger.warning("OpenRouter model returned no content — trying next", model=model)
+            continue
+
+        usage = response.usage
+        return (
+            text,
+            int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+            int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+        )
+
+    raise RuntimeError("All OpenRouter models failed — " + " | ".join(errors))
+
+
 async def _stream_ollama(
     messages: list[dict],
     temperature: float = 0.15,
     max_tokens: Optional[int] = None,
 ) -> AsyncGenerator[str, None]:
-    client = _get_ollama_client()
-    model = _ollama_model_name()
-    timeout = float(settings.OLLAMA_TIMEOUT)
-    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
+    """
+    Stream from Ollama's *native* ``/api/chat`` endpoint.
 
-    stream = await asyncio.wait_for(
-        client.chat.completions.create(
-            model=model,
-            messages=messages,
-            stream=True,
-            temperature=temperature,
-            max_tokens=tokens_limit,
-            # Ollama defaults to a small context window and would silently
-            # truncate long RAG prompts. The OpenAI-compatible endpoint accepts
-            # Ollama's `options` object as an extra body field.
-            extra_body={"options": {"num_ctx": int(settings.OLLAMA_NUM_CTX)}},
-        ),
-        timeout=timeout,
-    )
-    async for token in _iter_openai_stream(stream, timeout):
-        yield token
+    Why not the OpenAI-compatible ``/v1`` route? It ignores ``think: false``, so
+    reasoning models (Qwen3.x, DeepSeek-R1, …) stream hidden chain-of-thought
+    into a field the app discards (``delta.reasoning``) while still charging it
+    against ``max_tokens``. That is what produced 12 s of silence on trivial
+    questions and a 322 s empty answer for RAG. The native endpoint honours
+    ``think`` and also lets us pass ``num_ctx``/``num_predict`` reliably.
+    """
+    tokens_limit = int(max_tokens or settings.LLM_MAX_TOKENS)
+    current_model.set(_ollama_model_name())
+    payload = _ollama_chat_payload(messages, temperature, tokens_limit, stream=True)
+    url = f"{_ollama_native_base()}/api/chat"
+    client = _get_ollama_http_client()
+    timeout = float(settings.OLLAMA_TIMEOUT)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+
+    try:
+        request = client.build_request("POST", url, json=payload)
+        # NOTE: Ollama may not flush response headers until the first token is
+        # ready (cold model load + prompt eval can take a while), so this must
+        # use the full timeout — not a short "headers" cap.
+        response = await asyncio.wait_for(
+            client.send(request, stream=True), timeout=timeout
+        )
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Ollama request failed: {exc}") from exc
+
+    thinking_chars = 0
+    answer_chars = 0
+    try:
+        if response.status_code >= 400:
+            body = (await response.aread()).decode("utf-8", "replace")
+            raise RuntimeError(f"Ollama HTTP {response.status_code}: {body[:500]}")
+
+        lines = response.aiter_lines()
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                # One overall deadline, not a fresh 300 s per chunk: a stalled
+                # upstream can no longer hang the request indefinitely.
+                raise asyncio.TimeoutError(
+                    f"Ollama stream timed out after {timeout:.0f}s"
+                )
+            try:
+                line = await asyncio.wait_for(lines.__anext__(), timeout=remaining)
+            except StopAsyncIteration:
+                break
+
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            if data.get("error"):
+                raise RuntimeError(f"Ollama error: {data['error']}")
+
+            message = data.get("message") or {}
+            reasoning = message.get("thinking") or message.get("reasoning") or ""
+            if reasoning:
+                thinking_chars += len(reasoning)
+
+            content = message.get("content") or ""
+            if content:
+                answer_chars += len(content)
+                yield content
+
+            if data.get("done"):
+                prompt_tokens, completion_tokens = _ollama_usage(data)
+                logger.info(
+                    "Ollama stream finished",
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    answer_chars=answer_chars,
+                    thinking_chars=thinking_chars,
+                    think=bool(settings.OLLAMA_THINK),
+                    num_ctx=int(settings.OLLAMA_NUM_CTX),
+                )
+                return
+    finally:
+        with contextlib.suppress(Exception):
+            await response.aclose()
 
 
 async def _complete_ollama(
@@ -444,40 +779,47 @@ async def _complete_ollama(
     temperature: float = 0.15,
     max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
-    client = _get_ollama_client()
-    model = _ollama_model_name()
-    tokens_limit = max_tokens or settings.LLM_MAX_TOKENS
+    """Non-streaming completion via Ollama's native ``/api/chat``."""
+    tokens_limit = int(max_tokens or settings.LLM_MAX_TOKENS)
+    current_model.set(_ollama_model_name())
+    payload = _ollama_chat_payload(messages, temperature, tokens_limit, stream=False)
+    url = f"{_ollama_native_base()}/api/chat"
+    client = _get_ollama_http_client()
 
-    response = await asyncio.wait_for(
-        client.chat.completions.create(
-            model=model,
-            messages=messages,
-            stream=False,
-            temperature=temperature,
-            max_tokens=tokens_limit,
-            extra_body={"options": {"num_ctx": int(settings.OLLAMA_NUM_CTX)}},
-        ),
-        timeout=float(settings.OLLAMA_TIMEOUT),
-    )
-    text = response.choices[0].message.content or ""
-    usage = response.usage
-    return (
-        text,
-        int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
-        int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
-    )
+    try:
+        response = await asyncio.wait_for(
+            client.post(url, json=payload),
+            timeout=float(settings.OLLAMA_TIMEOUT),
+        )
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Ollama request failed: {exc}") from exc
+
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"Ollama HTTP {response.status_code}: {response.text[:500]}"
+        )
+
+    data = response.json()
+    if data.get("error"):
+        raise RuntimeError(f"Ollama error: {data['error']}")
+
+    text = ((data.get("message") or {}).get("content") or "").strip()
+    prompt_tokens, completion_tokens = _ollama_usage(data)
+    return text, prompt_tokens, completion_tokens
 
 
 # ── Provider registry ─────────────────────────────────────────────────────────
 
 _STREAMERS: dict[str, Callable[..., AsyncGenerator[str, None]]] = {
     "deepseek": _stream_deepseek,
+    "openrouter": _stream_openrouter,
     "gemini": _stream_gemini,
     "ollama": _stream_ollama,
 }
 
 _COMPLETERS: dict[str, Callable[..., Any]] = {
     "deepseek": _complete_deepseek,
+    "openrouter": _complete_openrouter,
     "gemini": _complete_gemini,
     "ollama": _complete_ollama,
 }
@@ -526,12 +868,34 @@ async def stream_completion(
         )
 
         current_provider.set(provider) 
+        current_model.set(None)
 
         produced = False
+        deadline = (
+            asyncio.get_running_loop().time()
+            + float(settings.LLM_STREAM_DEADLINE)
+        )
+        stream = _STREAMERS[provider](
+            messages, temperature=temperature, max_tokens=tokens_limit
+        )
         try:
-            async for token in _STREAMERS[provider](
-                messages, temperature=temperature, max_tokens=tokens_limit
-            ):
+            iterator = stream.__aiter__()
+            while True:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    # Bound the *whole* stream, not each chunk. Without this a
+                    # provider that trickles a token every 299 s (or keeps
+                    # producing hidden reasoning) can hold the request forever.
+                    raise asyncio.TimeoutError(
+                        f"{provider} stream exceeded the "
+                        f"{float(settings.LLM_STREAM_DEADLINE):.0f}s deadline"
+                    )
+                try:
+                    token = await asyncio.wait_for(
+                        iterator.__anext__(), timeout=remaining
+                    )
+                except StopAsyncIteration:
+                    break
                 produced = True
                 yield token
             _mark_success(provider)
@@ -551,6 +915,10 @@ async def stream_completion(
                 # Partial answer already sent; switching providers now would
                 # append a second full answer.
                 raise LLMUnavailableError(errors) from exc
+        finally:
+            # Release the upstream connection even if we timed out / cancelled.
+            with contextlib.suppress(BaseException):
+                await stream.aclose()
 
     raise LLMUnavailableError(errors)
 
@@ -576,6 +944,8 @@ async def complete(
             )
             continue
 
+        current_provider.set(provider)
+        current_model.set(None)
         try:
             text, prompt_tokens, completion_tokens = await _COMPLETERS[provider](
                 messages, temperature=temperature, max_tokens=tokens_limit
@@ -631,6 +1001,21 @@ async def probe_providers() -> dict[str, Any]:
         results["deepseek"]["model"] = settings.DEEPSEEK_MODEL
     else:
         results["deepseek"] = {"configured": False, "model": settings.DEEPSEEK_MODEL}
+
+    if settings.OPENROUTER_API_KEY:
+        results["openrouter"] = await probe_openai(
+            "openrouter",
+            _get_openrouter_client(),
+            _normalize_base_url(
+                settings.OPENROUTER_BASE_URL, "https://openrouter.ai/api/v1"
+            ),
+        )
+        results["openrouter"]["configured_models"] = openrouter_models()
+    else:
+        results["openrouter"] = {
+            "configured": False,
+            "configured_models": openrouter_models(),
+        }
 
     results["ollama"] = await probe_openai(
         "ollama", _get_ollama_client(), _normalize_ollama_base_url(settings.OLLAMA_BASE_URL)

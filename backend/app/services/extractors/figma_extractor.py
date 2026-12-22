@@ -10,6 +10,7 @@ from app.core.logging import logger
 from app.services.extractors.base import ExtractionResult, PageChunk
 from app.core.config import settings
 from app.utils.figma_parser import parse_figma_url
+from app.utils.url_safety import UrlSafetyError, validate_public_url
 from app.services.storage_service import StorageService
 
 MANIFEST_PATH = os.path.expanduser(r"~\.figma-mcp-rs\plugin\manifest.json")
@@ -42,6 +43,142 @@ def _safe_json_loads(text: any, default=None):
         return json.loads(text)
     except Exception:
         return default
+
+
+
+    """
+    Walk the Figma design tree and return all nodes that contain image content.
+    Detects both pure IMAGE type nodes and rectangles/frames with image fills.
+    Returns list of dicts with keys: id, name, type
+    """
+    results = []
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return
+        node_type = node.get("type", "")
+        fills = node.get("fills", [])
+        has_image_fill = any(
+            isinstance(f, dict) and f.get("type") == "IMAGE"
+            for f in fills
+        )
+        node_id = node.get("id", "")
+        if node_id and (node_type == "IMAGE" or has_image_fill):
+            results.append({
+                "id": node_id,
+                "name": node.get("name", "unknown"),
+                "type": node_type,
+            })
+        for child in node.get("children", []):
+            walk(child)
+
+    walk(design_context_json)
+    return results
+
+
+async def _ocr_image_nodes(
+    session,
+    image_nodes: list[dict],
+    file_key: str,
+) -> list[str]:
+    """
+    For each IMAGE node: capture screenshot → send to vision model → return OCR text.
+    Uses Ollama's native /api/chat endpoint with the `images` field for multimodal input.
+    Returns a list of markdown strings, one per successfully OCR'd image node.
+    Capped at 8 nodes per call to avoid runaway API usage.
+    """
+    import base64 as b64mod
+
+    ocr_results = []
+    vision_base = settings.VISION_BASE_URL.rstrip("/")
+    # Ollama native API lives at /api/chat (not /v1/chat/completions)
+    if vision_base.endswith("/v1"):
+        vision_base = vision_base[:-3]
+
+    for img_node in image_nodes[:8]:
+        node_id = img_node["id"]
+        node_name = img_node["name"]
+        if not node_id:
+            continue
+
+        try:
+            # 1. Screenshot this specific image node at 2× scale
+            shot_res = await session.call_tool(
+                name="get_screenshot",
+                arguments={"nodeIds": [node_id], "scale": 2.0, "format": "PNG"},
+            )
+            img_data = None
+            for c in shot_res.content:
+                if hasattr(c, "text") and c.text:
+                    try:
+                        parsed = json.loads(c.text)
+                        exports = parsed.get("exports", [])
+                        if exports and "base64" in exports[0]:
+                            img_data = base64.b64decode(exports[0]["base64"])
+                    except Exception:
+                        pass
+                if not img_data and getattr(c, "type", "") == "image":
+                    raw = getattr(c, "data", None)
+                    if raw:
+                        img_data = base64.b64decode(raw) if isinstance(raw, str) else raw
+                if img_data:
+                    break
+
+            if not img_data:
+                logger.warning("No image data returned for IMAGE node", node_id=node_id, node_name=node_name)
+                continue
+
+            # 2. Send to vision model via Ollama native /api/chat with base64 image
+            img_b64 = b64mod.b64encode(img_data).decode("utf-8")
+            payload = {
+                "model": settings.VISION_MODEL,
+                "messages": [{
+                    "role": "user",
+                    "content": (
+                        "This is a screenshot embedded inside a Figma design file. "
+                        "Extract ALL readable text content you can see: table names, "
+                        "column names, data types, field names, values, labels, "
+                        "headings, and any other text. "
+                        "Format the output as a structured list. Be thorough and precise."
+                    ),
+                    "images": [img_b64],
+                }],
+                "stream": False,
+                "options": {"temperature": 0.1, "num_predict": 1024},
+            }
+
+            async with httpx.AsyncClient(trust_env=False, timeout=120.0) as client:
+                resp = await client.post(f"{vision_base}/api/chat", json=payload)
+
+            if resp.status_code == 200:
+                resp_data = resp.json()
+                ocr_text = ((resp_data.get("message") or {}).get("content") or "").strip()
+                if ocr_text:
+                    ocr_results.append(
+                        f"### Image Node: {node_name} (ID: {node_id})\n{ocr_text}"
+                    )
+                    logger.info(
+                        "Vision OCR succeeded for IMAGE node",
+                        node_name=node_name,
+                        chars=len(ocr_text),
+                    )
+            else:
+                logger.warning(
+                    "Vision OCR HTTP error for IMAGE node",
+                    node_id=node_id,
+                    status=resp.status_code,
+                    body=resp.text[:300],
+                )
+
+        except Exception as ocr_err:
+            logger.warning(
+                "Could not OCR image node — skipping",
+                node_id=node_id,
+                node_name=node_name,
+                error=str(ocr_err),
+            )
+
+    return ocr_results
 
 
 async def _synthesize_figma_with_llm(
@@ -337,6 +474,21 @@ async def _extract_via_plugin_bridge(file_key: str, node_id: Optional[str]) -> O
                 if "request timed out" in raw_design_text.lower():
                     raw_design_text = ""
 
+                # 2b. Detect IMAGE nodes in the design tree for later OCR
+                image_nodes = []
+                try:
+                    design_json = _safe_json_loads(raw_design_text, default={})
+                    if isinstance(design_json, dict):
+                        image_nodes = _find_image_nodes(design_json)
+                        if image_nodes:
+                            logger.info(
+                                "Found embedded IMAGE nodes in Figma design — will OCR after snapshot",
+                                count=len(image_nodes),
+                                nodes=[n["name"] for n in image_nodes[:10]],
+                            )
+                except Exception as img_detect_err:
+                    logger.warning("Could not parse design context for image node detection", error=str(img_detect_err))
+
                 # 3. Scan all text nodes explicitly to ensure zero omitted labels, numbers, or buttons
                 text_lines = []
                 try:
@@ -501,6 +653,7 @@ async def _fetch_and_store_rest_snapshot(
             return None
 
         try:
+            validate_public_url(image_url)
             img_resp = await client.get(image_url)
             if img_resp.status_code == 200 and img_resp.content:
                 storage = StorageService()
@@ -509,6 +662,9 @@ async def _fetch_and_store_rest_snapshot(
                 object_key = f"figma/{file_key}/{filename}"
                 stored_key = await storage.upload_bytes(object_key, img_resp.content, "image/png")
                 return f"/api/v1/storage/{stored_key}" if stored_key else image_url
+        except UrlSafetyError as e:
+            logger.warning("Refusing unsafe Figma snapshot image URL", error=str(e))
+            return None
         except Exception as e:
             logger.warning("Could not persist snapshot to storage", error=str(e))
 

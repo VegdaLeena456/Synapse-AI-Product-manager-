@@ -218,3 +218,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Production environment files
+.env.prod
+.env.prod.*
+!.env.prod.example
+
+# Backend / frontend local secrets
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env*
+
+# User-uploaded content must never be committed
+backend/uploads/

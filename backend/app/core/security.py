@@ -38,10 +38,15 @@ async def verify_clerk_token(token: str) -> dict:
     Verify a Clerk JWT token and return the decoded payload.
     Raises HTTPException(401) on failure.
     """
-    # In development without Clerk configured, skip verification
+    # In development without Clerk configured, skip verification. Never allow
+    # an auth bypass in production: fail closed if the JWKS URL is missing.
     if not settings.CLERK_JWKS_URL:
-        # Return a mock user for local dev
-        return {"sub": "dev_user_001", "email": "dev@synapse.ai"}
+        if settings.DEBUG:
+            return {"sub": "dev_user_001", "email": "dev@synapse.ai"}
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is not configured (CLERK_JWKS_URL missing)",
+        )
 
     try:
         jwks = await _get_jwks()

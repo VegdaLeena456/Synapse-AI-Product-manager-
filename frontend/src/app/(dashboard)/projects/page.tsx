@@ -12,6 +12,10 @@ import { projectsAPI } from "@/lib/api";
 
 type TabFilter = "all" | "recent";
 
+const DOCS_URL =
+  process.env.NEXT_PUBLIC_DOCS_URL ||
+  (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8000/docs" : "");
+
 function formatTimeAgo(isoString: string): string {
   if (!isoString) return "Recently";
   const diff = Math.max(0, Date.now() - new Date(isoString).getTime());
@@ -567,25 +571,27 @@ export default function ProjectsPage() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <button
-              onClick={() => window.open("http://127.0.0.1:8000/docs", "_blank")}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                padding: "8px 16px",
-                borderRadius: "10px",
-                backgroundColor: "var(--surface-container-high)",
-                border: "1px solid var(--border)",
-                color: "var(--text)",
-                fontSize: "13px",
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
-            >
-              <Terminal size={15} />
-              <span>API Swagger Docs</span>
-            </button>
+            {DOCS_URL && (
+              <button
+                onClick={() => window.open(DOCS_URL, "_blank")}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "8px 16px",
+                  borderRadius: "10px",
+                  backgroundColor: "var(--surface-container-high)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text)",
+                  fontSize: "13px",
+                  fontWeight: 500,
+                  cursor: "pointer",
+                }}
+              >
+                <Terminal size={15} />
+                <span>API Swagger Docs</span>
+              </button>
+            )}
             <button
               onClick={() => fetchProjects()}
               style={{

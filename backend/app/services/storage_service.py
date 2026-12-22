@@ -17,6 +17,14 @@ from app.core.logging import logger
 LOCAL_STORAGE_DIR = Path("uploads")
 
 
+def _local_path(object_key: str) -> Path:
+    root = LOCAL_STORAGE_DIR.resolve()
+    path = (root / object_key).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("Invalid storage path")
+    return path
+
+
 class StorageService:
     """Async storage wrapper with automatic local file fallback."""
 
@@ -54,6 +62,7 @@ class StorageService:
         content_type: str = "application/octet-stream",
     ) -> str:
         """Upload raw bytes to MinIO (or fallback to local disk) and return the object key."""
+        local_path = _local_path(object_key)
         try:
             loop = asyncio.get_event_loop()
             stream = io.BytesIO(data)
@@ -70,7 +79,6 @@ class StorageService:
         except Exception as e:
             # Fallback to local disk storage
             logger.info("MinIO unavailable, saving locally", key=object_key, error=str(e))
-            local_path = LOCAL_STORAGE_DIR / object_key
             local_path.parent.mkdir(parents=True, exist_ok=True)
             local_path.write_bytes(data)
 
@@ -80,7 +88,7 @@ class StorageService:
 
     async def download_bytes(self, object_key: str) -> bytes:
         """Download an object from local disk or MinIO."""
-        local_path = LOCAL_STORAGE_DIR / object_key
+        local_path = _local_path(object_key)
         if local_path.exists():
             return local_path.read_bytes()
 
@@ -98,7 +106,7 @@ class StorageService:
         self, object_key: str, expires_seconds: int = 3600
     ) -> str:
         """Generate a presigned GET URL for temporary access."""
-        local_path = LOCAL_STORAGE_DIR / object_key
+        local_path = _local_path(object_key)
         if local_path.exists():
             return f"/api/v1/storage/{object_key}"
 
@@ -119,7 +127,7 @@ class StorageService:
 
     async def delete_object(self, object_key: str) -> None:
         """Delete an object from local storage and MinIO."""
-        local_path = LOCAL_STORAGE_DIR / object_key
+        local_path = _local_path(object_key)
         if local_path.exists():
             try:
                 local_path.unlink()

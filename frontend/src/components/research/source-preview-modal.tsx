@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { FigmaIcon } from "@/components/icons/figma-icon";
 import { sourcesAPI } from "@/lib/api";
+import { useAuthenticatedStorageUrl } from "@/lib/use-authenticated-storage";
 
 export interface SourcePreviewModalProps {
   isOpen: boolean;
@@ -105,6 +106,7 @@ export function SourcePreviewModal({
 
   const [isDeleting, setIsDeleting] = useState(false);
   const [isReprocessing, setIsReprocessing] = useState(false);
+  const [downloadingFile, setDownloadingFile] = useState(false);
   const [copied, setCopied] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
 
@@ -115,7 +117,11 @@ export function SourcePreviewModal({
   const isUrl = source ? source.type === "url" : false;
   const isText = source ? source.type === "text" : false;
   const isFigma = source ? source.type === "figma" : false;
-  const isLocalFile = source?.storage_path && !source.storage_path.startsWith("http");
+  const isLocalFile = Boolean(
+    source?.storage_path
+    && !source.storage_path.startsWith("http")
+    && source.type !== "figma"
+  );
 
   const youtubeVideoId = isYoutube
     ? extractYouTubeId(source?.metadata?.url || source?.storage_path)
@@ -180,6 +186,15 @@ export function SourcePreviewModal({
     }
   }, [isOpen, source, effectiveProjectId, isLocalFile, isImage, isPdf]);
 
+  const rawSnapshotUrl = isFigma
+    ? (contentData?.chunks?.[0]?.metadata?.snapshot_url || source?.metadata?.snapshot_url || null)
+    : null;
+  const {
+    url: snapshotUrl,
+    loading: loadingSnapshot,
+    error: snapshotError,
+  } = useAuthenticatedStorageUrl(rawSnapshotUrl);
+
   if (!isOpen || !source) return null;
 
   const Icon = TYPE_ICONS[source.type] || FileText;
@@ -216,9 +231,25 @@ export function SourcePreviewModal({
     }
   };
 
-  const fileDownloadUrl = effectiveProjectId && isLocalFile
-    ? sourcesAPI.getFileUrl(effectiveProjectId, source.id)
-    : null;
+  const handleDownloadFile = async () => {
+    if (!effectiveProjectId || !isLocalFile || downloadingFile) return;
+    setDownloadingFile(true);
+    try {
+      const blob = await sourcesAPI.downloadBlob(effectiveProjectId, source.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = source.metadata?.original_filename || source.name || "download";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      console.error("Failed to download source file:", err);
+    } finally {
+      setDownloadingFile(false);
+    }
+  };
 
   const targetUrl = source.storage_path?.startsWith("http")
     ? source.storage_path
@@ -511,12 +542,11 @@ export function SourcePreviewModal({
               </button>
             )}
 
-            {fileBlobUrl && (
-              <a
-                href={fileBlobUrl}
-                target="_blank"
-                rel="noreferrer"
-                download={source.metadata?.original_filename || source.name}
+            {isLocalFile && effectiveProjectId && (
+              <button
+                type="button"
+                onClick={handleDownloadFile}
+                disabled={downloadingFile}
                 title="Download original file"
                 style={{
                   display: "flex",
@@ -530,11 +560,12 @@ export function SourcePreviewModal({
                   fontSize: "11px",
                   textDecoration: "none",
                   fontWeight: 600,
+                  cursor: downloadingFile ? "wait" : "pointer",
                 }}
               >
                 <Download size={12} />
-                <span>Download</span>
-              </a>
+                <span>{downloadingFile ? "Downloading..." : "Download"}</span>
+              </button>
             )}
 
             {targetUrl && (
@@ -865,73 +896,66 @@ export function SourcePreviewModal({
                   </div>
 
                   {/* Figma Snapshot Image */}
-                  {(() => {
-                    const rawSnapshotUrl = contentData?.chunks?.[0]?.metadata?.snapshot_url
-                      || source.metadata?.snapshot_url;
-                    
-                    if (rawSnapshotUrl) {
-                      // Normalize URL: resolve relative storage keys via the API proxy
-                      const snapshotUrl = rawSnapshotUrl.startsWith("http") || rawSnapshotUrl.startsWith("data:")
-                        ? rawSnapshotUrl
-                        : rawSnapshotUrl.startsWith("/api/v1/")
-                          ? rawSnapshotUrl
-                          : `/api/v1/storage/${rawSnapshotUrl.replace(/^\/+/, "")}`;
-
-                      return (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                            <span style={{ fontSize: "12px", fontWeight: 600, color: "#94A3B8", textTransform: "uppercase" }}>
-                              Design Snapshot
-                            </span>
-                            <a
-                              href={snapshotUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "4px",
-                                fontSize: "12px",
-                                color: "#A259FF",
-                                textDecoration: "none",
-                              }}
-                            >
-                              <ExternalLink size={12} />
-                              <span>Open full size</span>
-                            </a>
-                          </div>
-                          <div
+                  {rawSnapshotUrl && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <span style={{ fontSize: "12px", fontWeight: 600, color: "#94A3B8", textTransform: "uppercase" }}>
+                          Design Snapshot
+                        </span>
+                        {snapshotUrl && (
+                          <a
+                            href={snapshotUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             style={{
-                              display: "flex",
+                              display: "inline-flex",
                               alignItems: "center",
-                              justifyContent: "center",
-                              backgroundColor: "rgba(0, 0, 0, 0.4)",
-                              borderRadius: "12px",
-                              border: "1px solid rgba(255, 255, 255, 0.08)",
-                              padding: "24px",
-                              overflow: "auto",
-                              minHeight: "280px",
-                              maxHeight: "420px",
+                              gap: "4px",
+                              fontSize: "12px",
+                              color: "#A259FF",
+                              textDecoration: "none",
                             }}
                           >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={snapshotUrl}
-                              alt={`Figma snapshot: ${source.name}`}
-                              style={{
-                                maxWidth: "100%",
-                                maxHeight: "380px",
-                                objectFit: "contain",
-                                borderRadius: "8px",
-                                boxShadow: "0 12px 36px rgba(0,0,0,0.5)",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    }
-                    return null;
-                  })()}
+                            <ExternalLink size={12} />
+                            <span>Open full size</span>
+                          </a>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: "rgba(0, 0, 0, 0.4)",
+                          borderRadius: "12px",
+                          border: "1px solid rgba(255, 255, 255, 0.08)",
+                          padding: "24px",
+                          overflow: "auto",
+                          minHeight: "280px",
+                          maxHeight: "420px",
+                        }}
+                      >
+                        {loadingSnapshot ? (
+                          <span style={{ fontSize: "13px", color: "#94A3B8" }}>Loading snapshot...</span>
+                        ) : snapshotError ? (
+                          <span style={{ fontSize: "13px", color: "#94A3B8" }}>Snapshot unavailable.</span>
+                        ) : snapshotUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={snapshotUrl}
+                            alt={`Figma snapshot: ${source.name}`}
+                            style={{
+                              maxWidth: "100%",
+                              maxHeight: "380px",
+                              objectFit: "contain",
+                              borderRadius: "8px",
+                              boxShadow: "0 12px 36px rgba(0,0,0,0.5)",
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Extracted Design Data Preview */}
                   <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "8px" }}>

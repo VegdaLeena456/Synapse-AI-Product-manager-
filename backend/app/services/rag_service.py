@@ -189,13 +189,18 @@ async def _general_chat_stream(
     async for token in stream_completion(
         messages,
         temperature=0.3,
-        max_tokens=settings.LLM_MAX_TOKENS,
+        max_tokens=settings.LLM_CHAT_MAX_TOKENS,
     ):
         full_response += token
         yield SSETextChunk(content=token).model_dump_json()
 
     if not full_response.strip():
         raise RuntimeError("The LLM returned an empty response")
+
+    from app.services.llm_service import current_provider, current_model
+
+    provider = current_provider.get()
+    model = current_model.get()
 
     # Short, fresh transaction for the assistant message
     assistant_msg = Message(
@@ -204,6 +209,8 @@ async def _general_chat_stream(
         content=full_response,
         selected_source_ids=[],
         citations=[],
+        provider=provider,
+        model=model,
     )
     db.add(assistant_msg)
     await db.commit()
@@ -214,6 +221,8 @@ async def _general_chat_stream(
         mode=request.mode_slug,
         sources_searched=0,
         chunks_retrieved=0,
+        provider=provider,
+        model=model,
     ).model_dump_json()
 
 
@@ -387,7 +396,7 @@ async def _rag_pipeline(
     async for token in stream_completion(
         messages,
         temperature=0.0,
-        max_tokens=settings.LLM_MAX_TOKENS,
+        max_tokens=settings.LLM_CHAT_MAX_TOKENS,
     ):
         full_response += token
         yield SSETextChunk(content=token).model_dump_json()
@@ -398,6 +407,11 @@ async def _rag_pipeline(
     # ── 12. Extract citations from [N] markers in response ────────────────────
     active_citations = _extract_active_citations(full_response, context.citations)
 
+    from app.services.llm_service import current_provider, current_model
+
+    provider = current_provider.get()
+    model = current_model.get()
+
     # ── 13. Persist assistant message (fresh short transaction) ───────────────
     assistant_msg = Message(
         session_id=session.id,
@@ -405,6 +419,8 @@ async def _rag_pipeline(
         content=full_response,
         selected_source_ids=[str(s) for s in source_ids],
         citations=[c.model_dump() for c in active_citations],
+        provider=provider,
+        model=model,
     )
     db.add(assistant_msg)
     await db.commit()
@@ -413,16 +429,15 @@ async def _rag_pipeline(
     if active_citations:
         yield SSECitations(citations=active_citations).model_dump_json()
 
-      # ── 15. Emit metadata event ───────────────────────────────────────────────
-    from app.services.llm_service import current_provider 
-    
+    # ── 15. Emit metadata event ───────────────────────────────────────────────
     yield SSEMetadata(
         session_id=str(session.id),
         message_id=str(assistant_msg.id),
         mode=request.mode_slug,
         sources_searched=len(source_ids),
         chunks_retrieved=len(retrieved),
-        provider=current_provider.get(), 
+        provider=provider,
+        model=model,
     ).model_dump_json()
 
 

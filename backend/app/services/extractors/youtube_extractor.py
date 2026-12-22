@@ -8,9 +8,11 @@ from urllib.parse import parse_qs, urlparse
 from youtube_transcript_api import YouTubeTranscriptApi, NoTranscriptFound, TranscriptsDisabled
 
 from app.services.extractors.base import ExtractionResult, PageChunk
+from app.utils.url_safety import is_youtube_url
 
 # Group transcript entries into blocks of this many seconds
 _BLOCK_SECONDS = 60
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 def extract_youtube(url: str) -> ExtractionResult:
@@ -79,17 +81,24 @@ def extract_youtube(url: str) -> ExtractionResult:
 
 def _extract_video_id(url: str) -> str | None:
     """Parse YouTube video ID from various URL formats."""
+    if not is_youtube_url(url):
+        return None
     parsed = urlparse(url)
-    if "youtu.be" in parsed.netloc:
-        return parsed.path.lstrip("/").split("?")[0]
-    if "youtube.com" in parsed.netloc:
+    host = (parsed.hostname or "").lower().rstrip(".")
+    video_id: str | None = None
+    if host == "youtu.be":
+        video_id = parsed.path.lstrip("/").split("/")[0]
+    else:
         qs = parse_qs(parsed.query)
         if "v" in qs:
-            return qs["v"][0]
-        # Handle /embed/ or /shorts/ URLs
-        path_parts = parsed.path.strip("/").split("/")
-        if len(path_parts) >= 2 and path_parts[0] in ("embed", "shorts", "v"):
-            return path_parts[1]
+            video_id = qs["v"][0]
+        else:
+            # Handle /embed/ or /shorts/ URLs
+            path_parts = parsed.path.strip("/").split("/")
+            if len(path_parts) >= 2 and path_parts[0] in ("embed", "shorts", "v"):
+                video_id = path_parts[1]
+    if video_id and _VIDEO_ID_RE.fullmatch(video_id):
+        return video_id
     return None
 
 

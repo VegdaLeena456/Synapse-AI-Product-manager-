@@ -429,22 +429,9 @@ def _vision_slices(img) -> list:
 #     }
 #     return result
 
-# Gemini Extractor
-def extract_image(content: bytes, filename: str = "image.png") -> ExtractionResult:
-    """Use Gemini 2.5 Flash Vision to perfectly extract grids and text."""
-    
-    # 1. Configure Gemini
-    genai.configure(api_key=settings.GEMINI_API_KEY)
-    
-    # Use the configured model (the old hard-coded gemini-2.5-flash is
-    # retired for new API keys, which breaks re-processing of image sources)
-    model = genai.GenerativeModel(settings.GEMINI_MODEL)
-    
-    # 2. Open the image
-    img = Image.open(io.BytesIO(content))
-    
-    # 3. The Universal Strict Prompt (Forces bullet points, not tables)
-    prompt = """You are a strict OCR and Document Parsing engine. 
+# ── Vision providers ──────────────────────────────────────────────────────────
+
+_IMAGE_OCR_PROMPT = """You are a strict OCR and Document Parsing engine. 
 Extract ALL text from this image into clean Markdown. 
 
 CRITICAL RULES:
@@ -456,32 +443,178 @@ CRITICAL RULES:
 SPACING AND NEWLINE RULES (STRICTLY ENFORCE):
 - Titles, headings, subheadings, and descriptions MUST be on separate lines.
 - If a title and description are visually grouped together (e.g., in a grid or list), put the title on one line and the description indented on the next line."""
-    
-    try:
-        # 4. Send to Gemini
-        response = model.generate_content([prompt, img])
-        extracted_text = response.text
-        
-        if not extracted_text:
-            raise ValueError("Gemini returned an empty response.")
 
-        result = ExtractionResult()
-        result.pages.append(PageChunk(
-            text=_clean_text(extracted_text),
-            page_number=1,
-            section_title=filename
-        ))
-        
-        result.metadata = {
-            "filename": filename,
-            "format": "image",
-            "parser": settings.GEMINI_MODEL,
-            **_block_stats(result),
-        }
-        return result
-        
+
+def _extract_image_with_gemini(img, prompt: str) -> str:
+    """OCR an image with Gemini Vision."""
+    if not settings.GEMINI_API_KEY:
+        raise ValueError("GEMINI_API_KEY is not configured.")
+
+    genai.configure(api_key=settings.GEMINI_API_KEY)
+
+    # Use the configured model (the old hard-coded gemini-2.5-flash is
+    # retired for new API keys, which breaks re-processing of image sources)
+    model = genai.GenerativeModel(settings.GEMINI_MODEL)
+
+    response = model.generate_content([prompt, img])
+    text = (response.text or "").strip()
+    if not text:
+        raise ValueError("Gemini returned an empty response.")
+    return text
+
+
+def _extract_image_with_deepseek(img, prompt: str) -> str:
+    """OCR an image with DeepSeek's OpenAI-compatible vision endpoint."""
+    if not settings.DEEPSEEK_API_KEY:
+        raise ValueError("DEEPSEEK_API_KEY is not configured.")
+
+    buffer = io.BytesIO()
+    img.convert("RGB").save(buffer, format="JPEG", quality=85)
+    encoded = base64.b64encode(buffer.getvalue()).decode("utf-8")
+
+    client = OpenAI(
+        api_key=settings.DEEPSEEK_API_KEY,
+        base_url=settings.DEEPSEEK_BASE_URL or "https://api.deepseek.com",
+        timeout=settings.DEEPSEEK_TIMEOUT,
+        max_retries=0,
+    )
+    response = client.chat.completions.create(
+        model=settings.DEEPSEEK_MODEL or "deepseek-chat",
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                },
+            ],
+        }],
+        temperature=0.0,
+        max_tokens=4096,
+    )
+    text = (response.choices[0].message.content or "").strip()
+    if not text:
+        raise ValueError("DeepSeek returned an empty response.")
+    return text
+
+
+def _extract_image_with_openrouter(img, prompt: str) -> tuple[str, str]:
+    """OCR an image with OpenRouter, trying vision models in configured order."""
+    if not settings.OPENROUTER_API_KEY:
+        raise ValueError("OPENROUTER_API_KEY is not configured.")
+
+    from app.services.llm_service import openrouter_vision_models
+
+    buffer = io.BytesIO()
+    img.convert("RGB").save(buffer, format="JPEG", quality=85)
+    encoded = base64.b64encode(buffer.getvalue()).decode("utf-8")
+
+    client = OpenAI(
+        api_key=settings.OPENROUTER_API_KEY,
+        base_url=settings.OPENROUTER_BASE_URL or "https://openrouter.ai/api/v1",
+        timeout=settings.OPENROUTER_TIMEOUT,
+        max_retries=0,
+        default_headers={
+            "X-Title": settings.OPENROUTER_APP_NAME or "Synapse AI",
+            **(
+                {"HTTP-Referer": settings.OPENROUTER_SITE_URL}
+                if settings.OPENROUTER_SITE_URL
+                else {}
+            ),
+        },
+    )
+
+    errors: list[str] = []
+    for model in openrouter_vision_models():
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                        },
+                    ],
+                }],
+                temperature=0.0,
+                max_tokens=4096,
+                extra_body={"reasoning": {"enabled": False}},
+            )
+            text = (response.choices[0].message.content or "").strip()
+            if not text:
+                raise ValueError("empty response")
+            actual_model = getattr(response, "model", None) or model
+            return text, actual_model
+        except Exception as exc:
+            errors.append(f"{model}: {str(exc)[:160]}")
+            logger.warning(
+                "OpenRouter vision model failed — trying next",
+                model=model,
+                error=str(exc)[:200],
+            )
+
+    raise ValueError("All OpenRouter vision models failed — " + " | ".join(errors))
+
+
+def extract_image(content: bytes, filename: str = "image.png") -> ExtractionResult:
+    """
+    Extract text from an image using Gemini Vision, falling back to DeepSeek
+    and then OpenRouter if earlier providers are unconfigured or fail.
+    """
+    img = Image.open(io.BytesIO(content))
+    prompt = _IMAGE_OCR_PROMPT
+
+    errors: dict[str, str] = {}
+    extracted_text = ""
+    parser = ""
+
+    # 1. Try Gemini first.
+    try:
+        extracted_text = _extract_image_with_gemini(img, prompt)
+        parser = settings.GEMINI_MODEL
     except Exception as e:
-        raise ValueError(f"Failed to extract image via Gemini. Error: {str(e)}")
+        errors["gemini"] = str(e)
+        logger.warning("Gemini image extraction failed — trying DeepSeek", error=str(e)[:300])
+
+    # 2. Fall back to DeepSeek.
+    if not extracted_text:
+        try:
+            extracted_text = _extract_image_with_deepseek(img, prompt)
+            parser = settings.DEEPSEEK_MODEL or "deepseek-chat"
+        except Exception as e:
+            errors["deepseek"] = str(e)
+            logger.warning("DeepSeek image extraction failed — trying OpenRouter", error=str(e)[:300])
+
+    # 3. Fall back to OpenRouter.
+    if not extracted_text:
+        try:
+            extracted_text, parser = _extract_image_with_openrouter(img, prompt)
+        except Exception as e:
+            errors["openrouter"] = str(e)
+            logger.warning("OpenRouter image extraction failed", error=str(e)[:300])
+
+    if not extracted_text:
+        detail = " | ".join(f"{name}: {message}" for name, message in errors.items())
+        raise ValueError(f"Failed to extract image. All providers failed — {detail}")
+
+    result = ExtractionResult()
+    result.pages.append(PageChunk(
+        text=_clean_text(extracted_text),
+        page_number=1,
+        section_title=filename
+    ))
+
+    result.metadata = {
+        "filename": filename,
+        "format": "image",
+        "parser": parser,
+        **_block_stats(result),
+    }
+    return result
 
 
 

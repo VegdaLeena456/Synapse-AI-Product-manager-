@@ -22,6 +22,7 @@ import {
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { AuthenticatedImage } from "./authenticated-image";
 
 
 
@@ -47,6 +48,7 @@ interface ChatMessage {
   isStreaming?: boolean;
   createdAt?: string;
   provider?: string;
+  model?: string;
 }
 
 interface ModeOption {
@@ -613,7 +615,7 @@ function MessageBubble({
               border: "1px solid rgba(124, 92, 252, 0.3)",
               textTransform: "lowercase",
             }}>
-              {message.provider}
+              {message.provider}{message.model ? ` - ${message.model}` : ""}
             </span>
           )}
           
@@ -652,6 +654,14 @@ function MessageBubble({
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
+                // ── Images: authenticated storage objects and external images ──
+                img: (props) => (
+                  <AuthenticatedImage
+                    src={typeof props.src === "string" ? props.src : undefined}
+                    alt={props.alt}
+                  />
+                ),
+
                 // ── Pre: unwrap to avoid double <pre> nesting with CodeBlock ──
                 pre: ({ children }: any) => <>{children}</>,
 

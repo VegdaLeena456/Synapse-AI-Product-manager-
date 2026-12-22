@@ -3,8 +3,9 @@ Sources API endpoints — upload files, add URLs/text, list, delete, status poll
 Phase 2: Fully integrated with Celery ingestion pipeline.
 """
 import uuid
+from pathlib import Path
 from typing import List, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status, BackgroundTasks
 from fastapi.responses import Response
@@ -21,6 +22,7 @@ from app.schemas.common import APIResponse
 from app.schemas.source import SourceCreateText, SourceCreateURL, SourceOut
 from app.services.storage_service import StorageService
 from app.utils.figma_parser import parse_figma_url
+from app.utils.url_safety import UrlSafetyError, is_youtube_url, validate_public_url
 from pydantic import BaseModel
 from app.services.ingestion_service import run_ingestion_pipeline
 
@@ -71,6 +73,14 @@ UPLOAD_EXT_MAP: dict[str, SourceType] = {
     "eml": SourceType.DOCUMENT, "json": SourceType.DOCUMENT,
 }
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
+
+
+def _content_disposition(filename: str, disposition: str = "inline") -> str:
+    safe_name = Path((filename or "download").replace("\\", "/")).name
+    safe_name = safe_name.replace("\r", "").replace("\n", "").replace('"', "'") or "download"
+    ascii_name = safe_name.encode("ascii", "ignore").decode("ascii") or "download"
+    return f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(safe_name)}"
+
 
 class FigmaSourceRequest(BaseModel):
     url: str
@@ -134,11 +144,12 @@ async def upload_file_source(
     if len(content) == 0:
         raise HTTPException(status_code=400, detail="File is empty")
 
-    display_name = (name or file.filename or "Untitled").strip()
+    safe_filename = Path((file.filename or "upload").replace("\\", "/")).name or "upload"
+    display_name = (name or safe_filename or "Untitled").strip()
 
     # Upload to MinIO
     storage = StorageService()
-    object_key = f"{project_id}/{uuid.uuid4()}/{file.filename}"
+    object_key = f"{project_id}/{uuid.uuid4()}/{safe_filename}"
     await storage.upload_bytes(object_key, content, file.content_type or "application/octet-stream")
 
     # Create source record
@@ -150,7 +161,7 @@ async def upload_file_source(
         status=SourceStatus.PENDING,
         storage_path=object_key,
         file_size_bytes=len(content),
-        metadata_={"original_filename": file.filename, "content_type": file.content_type},
+        metadata_={"original_filename": safe_filename, "content_type": file.content_type},
     )
     db.add(source)
     project.source_count += 1
@@ -186,10 +197,22 @@ async def add_url_source(
     """Add a web URL or YouTube URL as a source. Triggers background ingestion."""
     project = await _get_owned_project(project_id, current_user.id, db)
 
-    parsed = urlparse(payload.url)
-    is_youtube = any(h in parsed.netloc for h in ["youtube.com", "youtu.be", "www.youtube.com"])
-    source_type = SourceType.YOUTUBE if is_youtube else SourceType.URL
-    display_name = payload.name or parsed.netloc or payload.url[:80]
+    clean_url = payload.url.strip()
+    try:
+        parsed = urlparse(clean_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid URL") from exc
+
+    if is_youtube_url(clean_url):
+        source_type = SourceType.YOUTUBE
+    else:
+        try:
+            validate_public_url(clean_url)
+        except UrlSafetyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        source_type = SourceType.URL
+
+    display_name = payload.name or parsed.netloc or clean_url[:80]
 
     source = Source(
         project_id=project_id,
@@ -197,8 +220,8 @@ async def add_url_source(
         name=display_name,
         type=source_type,
         status=SourceStatus.PENDING,
-        storage_path=payload.url,
-        metadata_={"url": payload.url},
+        storage_path=clean_url,
+        metadata_={"url": clean_url},
     )
     db.add(source)
     project.source_count += 1
@@ -332,7 +355,6 @@ async def get_source_content(
 async def get_source_file(
     project_id: uuid.UUID,
     source_id: uuid.UUID,
-    token: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -374,8 +396,8 @@ async def get_source_file(
         content=data,
         media_type=content_type,
         headers={
-            "Content-Disposition": f'inline; filename="{filename}"',
-            "Cache-Control": "public, max-age=3600",
+            "Content-Disposition": _content_disposition(str(filename)),
+            "Cache-Control": "private, max-age=3600",
         }
     )
 
