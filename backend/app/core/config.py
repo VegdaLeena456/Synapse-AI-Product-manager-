@@ -106,8 +106,8 @@ class Settings(BaseSettings):
     OPENROUTER_APP_NAME: str = "Synapse AI"
 
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
-    GEMINI_EMBEDDING_MODEL: str = "models/text-embedding-004"
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     # Gemini embedding quota is measured in *texts*, not requests. The free
     # tier allows ~100 texts/minute, so a 25-chunk page counts as 25 units.
     # Pacing below this rate avoids ResourceExhausted during bulk ingestion.

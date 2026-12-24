@@ -299,19 +299,20 @@ def _mark_failure(provider: str, error: BaseException) -> None:
 
 
 def _provider_order() -> list[str]:
-    """Configured provider order, filtered to known providers."""
+    """Configured provider order, filtered to known providers.
+
+    Only providers explicitly listed in ``LLM_PROVIDER_ORDER`` are returned, so
+    omitting a provider (for example ``ollama`` in production) actually disables
+    it instead of silently appending it as a last-resort fallback.
+    """
     known = ("ollama", "gemini", "deepseek", "openrouter")
     configured = [
         p.strip().lower()
         for p in (settings.LLM_PROVIDER_ORDER or [])
         if isinstance(p, str) and p.strip().lower() in known
     ]
-    # De-duplicate while keeping order, then append anything omitted.
     ordered: list[str] = []
     for provider in configured:
-        if provider not in ordered:
-            ordered.append(provider)
-    for provider in known:
         if provider not in ordered:
             ordered.append(provider)
     return ordered
@@ -324,7 +325,10 @@ def _provider_enabled(provider: str) -> bool:
         return bool(settings.OPENROUTER_API_KEY)
     if provider == "gemini":
         return bool(settings.GEMINI_API_KEY)
-    return True  # Ollama is local and always attempted
+    if provider == "ollama":
+        # Ollama must stay disabled unless a base URL is explicitly configured.
+        return bool((settings.OLLAMA_BASE_URL or "").strip())
+    return False
 
 
 # ── Gemini helpers ────────────────────────────────────────────────────────────
@@ -1017,10 +1021,13 @@ async def probe_providers() -> dict[str, Any]:
             "configured_models": openrouter_models(),
         }
 
-    results["ollama"] = await probe_openai(
-        "ollama", _get_ollama_client(), _normalize_ollama_base_url(settings.OLLAMA_BASE_URL)
-    )
-    results["ollama"]["model"] = _ollama_model_name()
+    if "ollama" in _provider_order() and _provider_enabled("ollama"):
+        results["ollama"] = await probe_openai(
+            "ollama", _get_ollama_client(), _normalize_ollama_base_url(settings.OLLAMA_BASE_URL)
+        )
+        results["ollama"]["model"] = _ollama_model_name()
+    else:
+        results["ollama"] = {"configured": False, "model": _ollama_model_name()}
 
     if settings.GEMINI_API_KEY:
         started = time.perf_counter()

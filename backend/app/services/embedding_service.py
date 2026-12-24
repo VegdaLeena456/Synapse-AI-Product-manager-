@@ -59,7 +59,7 @@ def _embed_batch_sync(texts: list[str]) -> list[list[float]]:
         "task_type": "retrieval_document",
     }
     if "embedding-001" in model_name:
-        kwargs["output_dimensionality"] = 768
+        kwargs["output_dimensionality"] = settings.EMBEDDING_DIMENSION
     result = genai.embed_content(**kwargs)
     raw = result["embedding"]
     if raw and isinstance(raw[0], list):
@@ -134,7 +134,7 @@ async def embed_single(text: str) -> list[float]:
         "task_type": "retrieval_query",
     }
     if "embedding-001" in model_name:
-        kwargs["output_dimensionality"] = 768
+        kwargs["output_dimensionality"] = settings.EMBEDDING_DIMENSION
 
     try:
         result = await asyncio.wait_for(

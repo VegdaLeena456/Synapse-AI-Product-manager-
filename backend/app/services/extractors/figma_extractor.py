@@ -90,7 +90,10 @@ async def _ocr_image_nodes(
     import base64 as b64mod
 
     ocr_results = []
-    vision_base = settings.VISION_BASE_URL.rstrip("/")
+    vision_base = (settings.VISION_BASE_URL or "").strip().rstrip("/")
+    if not vision_base:
+        logger.info("VISION_BASE_URL not configured — skipping Figma image-node OCR")
+        return ocr_results
     # Ollama native API lives at /api/chat (not /v1/chat/completions)
     if vision_base.endswith("/v1"):
         vision_base = vision_base[:-3]

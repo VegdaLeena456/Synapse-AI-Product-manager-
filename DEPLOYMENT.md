@@ -36,20 +36,24 @@ fi
 Edit `.env.prod` and replace every `CHANGE_ME` value:
 
 - `CORS_ORIGINS` must be `["https://product-manager.hsiapp.is"]`.
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and `CLERK_JWKS_URL` must all belong to the same Clerk production application. Use the live instance JWKS URL, normally `https://<clerk-instance>/.well-known/jwks.json`. The backend verifies Clerk JWTs against that JWKS and fails closed if it is missing.
+- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and `CLERK_JWKS_URL` must all belong to the same Clerk production application. Use the live instance JWKS URL, normally `https://<clerk-instance>/.well-known/jwks.json`. The backend verifies Clerk JWTs against that JWKS and fails closed if it is missing. The backend also requires `GEMINI_API_KEY`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, and MinIO credentials; those are enforced at Compose render time.
 - `NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL` and `NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL` should remain `/projects`.
 - Leave `NEXT_PUBLIC_DOCS_URL` empty to hide the docs button; the backend disables `/docs` when `DEBUG=false`.
-- `GEMINI_API_KEY` is required for embeddings; use a newly rotated key.
-- `LLM_PROVIDER_ORDER` defaults to `["deepseek","openrouter","gemini"]`. Ollama is intentionally excluded because the current fallback endpoint is an external ngrok tunnel.
-- `VISION_BASE_URL` is empty by default, disabling the Ollama-based Figma image OCR path. Figma REST extraction via `FIGMA_ACCESS_TOKEN` still works.
+- `GEMINI_API_KEY` is required for embeddings; use a newly rotated key. Keep `GEMINI_MODEL=gemini-3.8-flash` (the older `gemini-2.5-flash` is retired) and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`.
+- Keep `EMBEDDING_DIMENSION=768`. It controls both the pgvector column and Gemini embedding output dimensionality; changing it after data exists requires a migration and re-embedding.
+- `OPENROUTER_MODELS` and `OPENROUTER_VISION_MODELS` contain the ordered fallback lists and end with `openrouter/free`. Keep them unless you deliberately choose different models. `OPENROUTER_MODEL` and `OPENROUTER_VISION_MODEL` are legacy single-model overrides and should stay empty.
+- `LLM_PROVIDER_ORDER` defaults to `["deepseek","openrouter","gemini"]`. Ollama is intentionally excluded, and `OLLAMA_BASE_URL` is empty, which disables it even if it were added to the order. To use Ollama later, set a reachable `OLLAMA_BASE_URL` and add `ollama` to the order. `DEEPSEEK_API_KEY` and `OPENROUTER_API_KEY` are optional because Gemini can serve as the final chat fallback; rotate/use them if you want the full chain.
+- `VISION_BASE_URL` is empty by default, disabling the Ollama-based Figma image OCR path. Figma REST extraction via `FIGMA_ACCESS_TOKEN` still works. Set both `VISION_BASE_URL` and `VISION_MODEL` only when providing a reachable vision endpoint.
+- Optional tuning values (timeouts, token limits, retrieval sizes, heartbeat/cooldown) have the defaults shown in `.env.prod.example` and are passed explicitly by `docker-compose.prod.yml`. Existing `.env.prod` files can omit them, but copying the newer template values keeps overrides explicit.
 - Use URL-safe passwords for `POSTGRES_PASSWORD` and `REDIS_PASSWORD` (letters, digits, `-`, `_`) because they are embedded in service URLs.
 - Use a random `MINIO_ROOT_PASSWORD` of at least 8 characters.
 - `OPENROUTER_SITE_URL` should be `https://product-manager.hsiapp.is`.
 
-Validate the rendered configuration quietly so secret values are not printed:
+Validate the rendered configuration quietly so secret values are not printed, and check for leftover template placeholders:
 
 ```bash
 export COMPOSE_ENV_FILE=.env.prod
+if grep -q 'CHANGE_ME' "$COMPOSE_ENV_FILE"; then echo "ERROR: CHANGE_ME placeholders remain"; fi
 docker compose --env-file "$COMPOSE_ENV_FILE" -f docker-compose.prod.yml config -q && echo "compose config ok"
 ```
 
@@ -282,7 +286,8 @@ docker compose --env-file "$COMPOSE_ENV_FILE" -f docker-compose.prod.yml up -d -
 - **Clerk secret handling:** `CLERK_SECRET_KEY` is passed only to the frontend runtime environment, not baked into build args. `NEXT_PUBLIC_*` values are baked at build time, so rebuild after changing them. Keep the publishable key, secret key, and JWKS from the same production Clerk application.
 - **Next.js rewrites:** `BACKEND_URL` is a build-time value in the frontend image (`http://backend:8000`). Changing the backend service name requires a frontend rebuild.
 - **Figma:** The Figma Desktop MCP bridge is local-only and unavailable in containers. Use `FIGMA_ACCESS_TOKEN` and the REST path; image-node OCR is disabled while `VISION_BASE_URL` is empty.
-- **Ollama:** Not part of the production provider order. Do not rely on the ngrok tunnel in production.
-- **Embedding dimension:** Production templates use `GEMINI_EMBEDDING_MODEL=gemini-embedding-001` with `EMBEDDING_DIMENSION=768`, matching the embedding service. Do not change the dimension after data exists without re-embedding/recreating the column.
+- **Ollama:** Not part of the production provider order and disabled while `OLLAMA_BASE_URL` is empty. Do not rely on the ngrok tunnel in production.
+- **Embedding dimension:** Production templates use `GEMINI_EMBEDDING_MODEL=gemini-embedding-001` with `EMBEDDING_DIMENSION=768`, matching the migration/model and embedding service. Do not change the dimension after data exists without migrating the column and re-embedding.
+- **Gemini model:** Templates use the supported `gemini-3.8-flash` chat model. `gemini-2.5-flash` is retired and must not be restored.
 - **Local development:** `docker-compose.yml`, `backend/.env`, and `frontend/.env.local` remain unchanged for local work. Production files use separate names and a separate Compose project.
 - **Git state:** This guide and the added production files do not remove secrets or uploads already committed to Git. Rotate credentials and ensure those files are excluded from deployment ZIPs before launch.
